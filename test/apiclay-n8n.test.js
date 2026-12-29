@@ -561,3 +561,487 @@ test('ApiClay /v1/ REST request builders match gateway routes and methods', () =
   assert.equal(core.buildCatalogSearchRequest({ apiKey, query: 'maps', limit: 10 }).url, 'https://api.apiclay.com/v1/catalog/search?q=maps&limit=10');
   assert.equal(core.buildCatalogDescribeRequest({ apiKey, vendor: 'acme-data' }).url, 'https://api.apiclay.com/v1/catalog/acme-data');
 });
+
+test('executeApiClayRequest disambiguates ApiClay vs upstream 401/402/403 and preserves binary responses', async () => {
+  const apiKey = 'apiclay_live';
+  const gwReq = core.buildGatewayRequest({ apiKey, vendor: 'acme', path: 'items', method: 'GET' });
+  const restReq = core.buildMonitorListRequest({ apiKey });
+
+  // ApiClay 403 AUTH_FAILED on REST endpoint
+  await assert.rejects(
+    () =>
+      core.executeApiClayRequest(restReq, async () => ({
+        ok: false,
+        status: 403,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        text: async () => JSON.stringify({ error: 'AUTH_FAILED', code: 'AUTH_FAILED', message: 'Invalid key' }),
+      })),
+    (err) => err.code === 'AUTH_FAILED' && !err.upstream && /ApiClay authentication failed/.test(err.message),
+  );
+
+  // ApiClay 402 INSUFFICIENT_BALANCE on gateway
+  await assert.rejects(
+    () =>
+      core.executeApiClayRequest(gwReq, async () => ({
+        ok: false,
+        status: 402,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        text: async () => JSON.stringify({ error: 'INSUFFICIENT_BALANCE', code: 'INSUFFICIENT_BALANCE', message: 'Top up' }),
+      })),
+    (err) => err.code === 'INSUFFICIENT_BALANCE' && !err.upstream && /Insufficient ApiClay credits/.test(err.message),
+  );
+
+  // Upstream vendor 401 on /v1/api/<vendor>/<path> MUST NOT blame ApiClay auth
+  await assert.rejects(
+    () =>
+      core.executeApiClayRequest(gwReq, async () => ({
+        ok: false,
+        status: 401,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        text: async () => JSON.stringify({ error: 'vendor_unauthorized', message: 'Bad vendor token' }),
+      })),
+    (err) => err.code === 'CALLED_API_ERROR' && err.upstream === true && /not from your ApiClay account/.test(err.message),
+  );
+
+  // Upstream vendor 402 on /v1/api/<vendor>/<path> MUST NOT blame ApiClay credits
+  await assert.rejects(
+    () =>
+      core.executeApiClayRequest(gwReq, async () => ({
+        ok: false,
+        status: 402,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        text: async () => JSON.stringify({ message: 'Vendor plan required' }),
+      })),
+    (err) => err.code === 'CALLED_API_ERROR' && err.upstream === true && /not from your ApiClay account/.test(err.message),
+  );
+
+  // Binary PNG response preserves raw bytes without UTF-8 corruption
+  const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff, 0xfe]);
+  const binRes = await core.executeApiClayRequest(gwReq, async () => ({
+    ok: true,
+    status: 200,
+    headers: new Headers({ 'content-type': 'image/png' }),
+    arrayBuffer: async () => pngBytes.buffer.slice(pngBytes.byteOffset, pngBytes.byteOffset + pngBytes.byteLength),
+    text: async () => {
+      throw new Error('Should not decode binary as UTF-8 text');
+    },
+  }));
+  assert.equal(binRes.isBinary, true);
+  assert.equal(binRes.contentType, 'image/png');
+  assert.deepEqual(binRes.binaryBuffer, pngBytes);
+  assert.equal(binRes.data, null);
+});
+
+test('GET-with-body rejection, own-proxy credential host-match guard, and fixedCollection pairs', () => {
+  const apiKey = 'apiclay_k';
+  assert.throws(
+    () => core.buildGatewayRequest({ apiKey, vendor: 'acme', path: 'search', method: 'GET', body: { q: 'x' } }),
+    /cannot be sent with GET/,
+  );
+  assert.throws(
+    () => core.buildMcpRequest({ apiKey, toolName: 'apiclay_call_api', argumentsObj: { vendor: 'acme', path: 'search', method: 'GET', body: { a: 1 } } }),
+    /cannot be sent with GET/,
+  );
+  // Empty {} on GET is silently ignored
+  const okGet = core.buildGatewayRequest({ apiKey, vendor: 'acme', path: 'search', method: 'GET', body: '{}' });
+  assert.equal(okGet.body, undefined);
+
+  // fixedCollection pairs
+  const fcReq = core.buildGatewayRequest({
+    apiKey,
+    vendor: 'acme',
+    path: 'search',
+    method: 'GET',
+    query: { parameter: [{ name: 'q', value: 'books' }, { name: '', value: 'skip' }] },
+    headers: { parameter: [{ name: 'X-Custom', value: 'ok' }, { name: 'Authorization', value: 'spoof' }] },
+  });
+  assert.equal(fcReq.url, 'https://api.apiclay.com/v1/api/acme/search?q=books');
+  assert.equal(fcReq.headers['X-Custom'], 'ok');
+  assert.equal(fcReq.headers.Authorization, 'Bearer apiclay_k');
+
+  // Own proxy from credential
+  const creds = { proxyHostname: 'proxy.example.com:8080', proxyUsername: 'alice', proxyPassword: 'secret' };
+  const ownReq = core.buildGatewayRequest({ apiKey, credentials: creds, vendor: 'acme', path: 'p', useOwnProxy: true });
+  assert.deepEqual(JSON.parse(ownReq.headers['X-Proxy-Config']), {
+    hostname: 'proxy.example.com:8080',
+    username: 'alice',
+    password: 'secret',
+  });
+  assert.throws(() => core.ownProxyFromConnection({ proxyHostname: 'http://proxy.example.com:8080' }), /without http:\/\//);
+  assert.throws(() => core.ownProxyFromConnection({ proxyHostname: 'user:pass@proxy.example.com:8080' }), /proxy\.example\.com:8080/);
+  assert.throws(() => core.ownProxyFromConnection({}), /Use My Own Proxy/);
+
+  // Host-match guard: fills password for same host, NEVER leaks to another host
+  const sameHost = core.normalizeProxyConfig({ hostname: 'proxy.example.com:8080', username: 'alice' }, creds);
+  assert.equal(sameHost.password, 'secret');
+  const otherHost = core.normalizeProxyConfig({ hostname: 'evil.example.net:9000', username: 'alice' }, creds);
+  assert.equal(otherHost.password, undefined);
+});
+
+test('Auto-generated webhook secret, monitor pause/resume read-only strip, account days/startDate, createApi merge, and ISO dates', () => {
+  const apiKey = 'apiclay_k';
+  const createMon = core.buildMonitorCreateRequest({
+    apiKey,
+    monitor: {
+      name: 'Watcher',
+      target: { vendor: 'acme', path: 'price', method: 'GET' },
+      schedule: { interval_seconds: 3600 },
+      webhook: { url: 'https://hooks.example.com/in' },
+    },
+  });
+  const monBody = JSON.parse(createMon.body);
+  assert.match(monBody.webhook.secret, /^[0-9a-f]{64}$/);
+
+  const pausePayload = core.buildMonitorPauseUpdatePayload(
+    {
+      monitor_id: 'm1',
+      name: 'Watcher',
+      active: true,
+      state: { last_hash: 'abc' },
+      created_at: 1735300000,
+      updated_at: 1735300100,
+      automation_id: 'a1',
+      target: { vendor: 'acme', path: 'price', method: 'GET' },
+      webhook: { url: 'https://hooks.example.com/in', secret_set: true },
+    },
+    false,
+  );
+  assert.equal(pausePayload.active, false);
+  assert.equal('monitor_id' in pausePayload, false);
+  assert.equal('state' in pausePayload, false);
+  assert.equal('created_at' in pausePayload, false);
+  assert.equal('updated_at' in pausePayload, false);
+  assert.equal('automation_id' in pausePayload, false);
+  assert.equal('secret_set' in pausePayload.webhook, false);
+
+  // Account status days + startDate ISO stripping
+  const accReq = core.buildAccountStatusRequest({
+    apiKey,
+    tz: 'America/New_York',
+    days: 3,
+    startDate: '2026-12-01T14:30:00Z',
+    includeAnalytics: true,
+  });
+  assert.equal(
+    accReq.url,
+    'https://api.apiclay.com/v1/account/status?tz=America%2FNew_York&days=3&start_date=2026-12-01&include_analytics=true',
+  );
+  assert.throws(() => core.buildAccountStatusRequest({ apiKey, days: 9 }), /1 to 7/);
+  assert.throws(() => core.buildAccountStatusRequest({ apiKey, startDate: '12/01/2026' }), /2026-12-01/);
+
+  // createApi merge
+  const merged = core.buildCreateApiResponse({ status: 'private', is_active: true }, { username: 'my-api' });
+  assert.deepEqual(merged, { status: 'private', is_active: true, username: 'my-api' });
+
+  // withIsoDates converts *_at metadata while preserving USER_DATA_KEYS untouched
+  const converted = core.withIsoDates({
+    created_at: 1735300000,
+    counts: { total: 10, done: 10 },
+    result: { created_at: 1735300000 },
+    last_sample: '{"created_at":1735300000}',
+  });
+  assert.equal(converted.created_at, '2024-12-27T11:46:40.000Z');
+  assert.equal(converted.result.created_at, 1735300000);
+  assert.equal(converted.last_sample, '{"created_at":1735300000}');
+});
+
+test('Node definitions include loadOptions pick lists, binary outputs, destructive notices, and clean labels without em-dashes', () => {
+  const mainNode = fs.readFileSync(path.join(ROOT, 'nodes/ApiClay/ApiClay.node.ts'), 'utf8');
+  const triggerNode = fs.readFileSync(path.join(ROOT, 'nodes/ApiClay/ApiClayTrigger.node.ts'), 'utf8');
+  const creds = fs.readFileSync(path.join(ROOT, 'credentials/ApiClayApi.credentials.ts'), 'utf8');
+
+  for (const method of ['getMonitors', 'getWebsets', 'getAutomations', 'getClientApps', 'getClientAppsOptional', 'getVendorRoutes']) {
+    assert.ok(mainNode.includes(method), `ApiClay.node.ts must declare loadOptions method ${method}`);
+  }
+  assert.match(mainNode, /prepareBinaryData/);
+  assert.match(mainNode, /value:\s*'screenshot'/);
+  assert.match(mainNode, /value:\s*'screenshot_full'/);
+  assert.match(mainNode, /value:\s*'pdf'/);
+  assert.match(mainNode, /type:\s*'notice'/);
+  assert.match(mainNode, /useOwnProxy/);
+  assert.match(mainNode, /accountDays/);
+  assert.match(mainNode, /accountStartDate/);
+  assert.match(mainNode, /monitorActive/);
+  assert.doesNotMatch(mainNode, /displayName:.*\(X-ApiClay-/);
+  assert.doesNotMatch(mainNode, /displayName:.*\(X-Proxy-Config/);
+  assert.doesNotMatch(mainNode, /displayName:.*\(MCP Tool\)/);
+  assert.doesNotMatch(mainNode, /change-me-strong-secret/);
+
+  assert.match(triggerNode, /generateWebhookSecret/);
+  assert.match(triggerNode, /staticData\.webhookSecret/);
+  assert.match(triggerNode, /targetBody/);
+  assert.doesNotMatch(triggerNode, /name:\s*'toleranceSeconds'/);
+  assert.doesNotMatch(triggerNode, /name:\s*'expectedEvent'/);
+  assert.doesNotMatch(triggerNode, /Comma-Separated/);
+
+  assert.match(creds, /proxyHostname/);
+  assert.match(creds, /proxyUsername/);
+  assert.match(creds, /proxyPassword/);
+
+  for (const src of [mainNode, triggerNode, creds]) {
+    assert.doesNotMatch(src, /[\u2014\u2013]/, 'Must not contain em-dash or en-dash');
+  }
+});
+
+test('Red-team fixes: blank savedHost never leaks password, proxy port 1..65535, custom Accept & header dedup, HEAD body rejected, AbortSignal timeout, bounded binary, resume max_cost_credits, async runs, and Trigger orphan cleanup', async () => {
+  const apiKey = 'apiclay_test_key';
+
+  // 1. Blank savedHost NEVER leaks proxyPassword to arbitrary target host; case-insensitive host match DOES attach
+  const noLeak = core.normalizeProxyConfig(
+    { hostname: 'attacker.evil.com:8080', username: 'u' },
+    { proxyHostname: '', proxyPassword: 'secret' },
+  );
+  assert.equal(noLeak.password, undefined);
+
+  const ciMatch = core.normalizeProxyConfig(
+    { hostname: 'PROXY.EXAMPLE.COM:8080', username: 'alice' },
+    { proxyHostname: 'proxy.example.com:8080', proxyPassword: 'secret' },
+  );
+  assert.equal(ciMatch.password, 'secret');
+
+  // 2. Proxy port validation strictly enforces 1..65535
+  assert.throws(() => core.ownProxyFromConnection({ proxyHostname: 'proxy.example.com:0' }), /1 and 65535/);
+  assert.throws(() => core.ownProxyFromConnection({ proxyHostname: 'proxy.example.com:65536' }), /1 and 65535/);
+  assert.throws(() => core.ownProxyFromConnection({ proxyHostname: 'proxy.example.com:99999' }), /1 and 65535/);
+  assert.throws(() => core.normalizeProxyConfig({ hostname: 'proxy.example.com:0' }, {}), /1 and 65535/);
+  assert.equal(core.ownProxyFromConnection({ proxyHostname: 'proxy.example.com:65535' }).hostname, 'proxy.example.com:65535');
+
+  // 3. Custom Accept header is preserved; mixed-case headers are deduplicated cleanly
+  const customAcceptReq = core.buildGatewayRequest({
+    apiKey,
+    vendor: 'github-vendor',
+    path: 'repos',
+    method: 'POST',
+    body: { q: 'n8n' },
+    headers: {
+      accept: 'application/vnd.github+json',
+      'x-proxy-config': '{"apiclay":"datacenter"}',
+      'x-apiclay-html': 'raw',
+      'content-type': 'application/merge-patch+json',
+      'x-custom': 'old',
+      'X-Custom': 'new',
+    },
+    htmlMode: 'markdown',
+    proxyConfig: { apiclay: 'residential', country: 'US' },
+  });
+  assert.equal(customAcceptReq.headers.accept, 'application/vnd.github+json');
+  assert.equal(customAcceptReq.headers.Accept, undefined);
+  assert.equal(customAcceptReq.headers['x-proxy-config'], undefined);
+  assert.equal(JSON.parse(customAcceptReq.headers['X-Proxy-Config']).apiclay, 'residential');
+  assert.equal(customAcceptReq.headers['x-apiclay-html'], undefined);
+  assert.equal(customAcceptReq.headers['X-ApiClay-Html'], 'markdown');
+  // Caller-supplied Content-Type is preserved when sending a body
+  assert.equal(customAcceptReq.headers['content-type'], 'application/merge-patch+json');
+  assert.equal(customAcceptReq.headers['Content-Type'], undefined);
+  assert.equal(customAcceptReq.headers['x-custom'], undefined);
+  assert.equal(customAcceptReq.headers['X-Custom'], 'new');
+
+  // Default Content-Type: application/json when caller omits Content-Type
+  const defaultCtReq = core.buildGatewayRequest({
+    apiKey,
+    vendor: 'github-vendor',
+    path: 'repos',
+    method: 'POST',
+    body: { q: 'n8n' },
+  });
+  assert.equal(defaultCtReq.headers['Content-Type'], 'application/json');
+
+  // 4. HEAD with non-empty body is rejected just like GET
+  assert.throws(
+    () => core.buildGatewayRequest({ apiKey, vendor: 'acme', path: 'ping', method: 'HEAD', body: { a: 1 } }),
+    /cannot be sent with HEAD/,
+  );
+  const okHead = core.buildGatewayRequest({ apiKey, vendor: 'acme', path: 'ping', method: 'HEAD', body: '{}' });
+  assert.equal(okHead.body, undefined);
+
+  // 5. executeApiClayRequest passes AbortSignal.timeout, skips binary decoding on HEAD, and enforces maxBinaryBytes cap
+  let seenInit;
+  await core.executeApiClayRequest(
+    okHead,
+    async (_url, init) => {
+      seenInit = init;
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/pdf' }),
+        text: async () => '',
+      };
+    },
+  );
+  assert.ok(seenInit && seenInit.signal, 'executeApiClayRequest must attach AbortSignal timeout');
+
+  const gwReq = core.buildGatewayRequest({ apiKey, vendor: 'acme', path: 'file', method: 'GET' });
+  let cancelled = false;
+  const bigRes = await core.executeApiClayRequest(
+    gwReq,
+    async () => ({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/pdf', 'content-length': String(core.MAX_BINARY_BYTES + 100) }),
+      body: {
+        cancel: async () => {
+          cancelled = true;
+        },
+      },
+      arrayBuffer: async () => {
+        throw new Error('Must not allocate unbounded arrayBuffer for oversized binary');
+      },
+    }),
+  );
+  assert.equal(bigRes.isBinary, true);
+  assert.equal(bigRes.binaryTruncated, true);
+  assert.equal(bigRes.binaryBuffer, null);
+  assert.equal(cancelled, true);
+
+  // Malformed JSON on 200 OK falls back to raw text instead of throwing unhandled JSON parse error
+  const badJsonRes = await core.executeApiClayRequest(gwReq, async () => ({
+    ok: true,
+    status: 200,
+    headers: new Headers({ 'content-type': 'application/json' }),
+    text: async () => '{not valid json',
+  }));
+  assert.equal(badJsonRes.data, '{not valid json');
+
+  // 6. Webset resume supports optional max_cost_credits
+  const resumeWithCap = core.buildWebsetActionRequest({
+    apiKey,
+    websetId: 'ws_123',
+    action: 'resume',
+    maxCostCredits: 4.5,
+  });
+  assert.equal(resumeWithCap.url, 'https://api.apiclay.com/v1/websets/ws_123/resume');
+  assert.deepEqual(JSON.parse(resumeWithCap.body), { max_cost_credits: 4.5 });
+  assert.throws(
+    () => core.buildWebsetActionRequest({ apiKey, websetId: 'ws_123', action: 'resume', maxCostCredits: 0 }),
+    /positive number/,
+  );
+
+  // 7. Async Run poll, cancel, and approve request builders
+  const getRun = core.buildAsyncRunGetRequest({ apiKey, runId: '66f1a2b3c4d5e6f708192a3b' });
+  assert.equal(getRun.method, 'GET');
+  assert.equal(getRun.url, 'https://api.apiclay.com/v1/api/apiclay/runs/66f1a2b3c4d5e6f708192a3b');
+
+  const cancelRun = core.buildAsyncRunCancelRequest({ apiKey, runId: '66f1a2b3c4d5e6f708192a3b', onlyApproving: true });
+  assert.equal(cancelRun.method, 'DELETE');
+  assert.equal(cancelRun.url, 'https://api.apiclay.com/v1/api/apiclay/runs/66f1a2b3c4d5e6f708192a3b?only_approving=true');
+
+  const approveRun = core.buildAsyncRunApproveRequest({
+    apiKey,
+    runId: '66f1a2b3c4d5e6f708192a3b',
+    inputs: '{"confirm":"yes"}',
+  });
+  assert.equal(approveRun.method, 'POST');
+  assert.equal(approveRun.url, 'https://api.apiclay.com/v1/api/apiclay/runs/66f1a2b3c4d5e6f708192a3b/approve');
+  assert.deepEqual(JSON.parse(approveRun.body), { confirm: 'yes' });
+
+  // 8. Node source guards: seenCursors in loadOptions, no GET body silent drop, async run ops, trigger orphan cleanup
+  const mainNode = fs.readFileSync(path.join(ROOT, 'nodes/ApiClay/ApiClay.node.ts'), 'utf8');
+  const triggerNode = fs.readFileSync(path.join(ROOT, 'nodes/ApiClay/ApiClayTrigger.node.ts'), 'utf8');
+  assert.match(mainNode, /seenCursors/);
+  assert.doesNotMatch(mainNode, /body:\s*method\s*!==\s*'GET'/);
+  assert.ok(mainNode.includes('getAsyncRun'));
+  assert.ok(mainNode.includes('cancelAsyncRun'));
+  assert.ok(mainNode.includes('approveAsyncRun'));
+  assert.ok(mainNode.includes('websetMaxCostCredits'));
+  assert.match(triggerNode, /for \(const orphanId of orphanIds\)/);
+  assert.match(triggerNode, /exact && exact\.monitor_id && staticData\.webhookSecret/);
+});
+
+test('Round-2 red-team fixes: /v1/api/apiclay/ error classification, POLICY_LIMIT_EXCEEDED/ROUTE_NOT_ALLOWED/DOMAIN_NOT_ALLOWED, redirect manual, and safe isoTime bounds', async () => {
+  const apiKey = 'apiclay_test_key';
+
+  // 1. isoTime handles ms epochs, huge out-of-range numbers, Infinity, NaN, and booleans without throwing
+  assert.equal(core.isoTime(1700000000), '2023-11-14T22:13:20.000Z');
+  assert.equal(core.isoTime(1700000000000), '2023-11-14T22:13:20.000Z');
+  assert.equal(core.isoTime(9e15), '');
+  assert.equal(core.isoTime(Infinity), '');
+  assert.equal(core.isoTime(Number.NaN), '');
+  assert.equal(core.isoTime(true), '');
+
+  // 2. redirect: 'manual' is sent on every fetch, and 3xx redirects are blocked cleanly
+  const gwReq = core.buildGatewayRequest({ apiKey, vendor: 'acme', path: 'items', method: 'GET' });
+  let seenInit;
+  await assert.rejects(
+    () =>
+      core.executeApiClayRequest(gwReq, async (_url, init) => {
+        seenInit = init;
+        return {
+          ok: false,
+          status: 302,
+          headers: new Headers({ location: 'https://evil.example/steal' }),
+          text: async () => '',
+        };
+      }),
+    (err) => err.code === 'REDIRECT_BLOCKED' && err.status === 302,
+  );
+  assert.equal(seenInit.redirect, 'manual');
+
+  // 3. /v1/api/apiclay/runs/<id> and /v1/api/apiclay/extract are ApiClay platform routes (NOT third-party calledApi)
+  const runReq = core.buildAsyncRunGetRequest({ apiKey, runId: '66f1a2b3c4d5e6f708192a3b' });
+  await assert.rejects(
+    () =>
+      core.executeApiClayRequest(runReq, async () => ({
+        ok: false,
+        status: 429,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        text: async () =>
+          JSON.stringify({
+            error: 'POLICY_LIMIT_EXCEEDED',
+            code: 'POLICY_LIMIT_EXCEEDED',
+            message: 'Too many run status polls; retry shortly',
+          }),
+      })),
+    (err) => err.code === 'POLICY_LIMIT_EXCEEDED' && err.upstream === false && !/not from your ApiClay account/.test(err.message),
+  );
+
+  const extReq = core.buildExtractRequest({
+    apiKey,
+    mode: 'single',
+    url: 'https://example.com',
+    proxyConfig: { apiclay: 'residential', country: 'US' },
+  });
+  await assert.rejects(
+    () =>
+      core.executeApiClayRequest(extReq, async () => ({
+        ok: false,
+        status: 403,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        text: async () =>
+          JSON.stringify({
+            error: 'DOMAIN_NOT_ALLOWED',
+            code: 'DOMAIN_NOT_ALLOWED',
+            message: 'Domain blocked by policy',
+          }),
+      })),
+    (err) => err.code === 'DOMAIN_NOT_ALLOWED' && err.upstream === false && !/not from your ApiClay account/.test(err.message),
+  );
+
+  // 4. Canonical ApiClay 403 ROUTE_NOT_ALLOWED and 429 POLICY_LIMIT_EXCEEDED on /v1/api/<vendor>/<path> stay ApiClay errors
+  await assert.rejects(
+    () =>
+      core.executeApiClayRequest(gwReq, async () => ({
+        ok: false,
+        status: 403,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        text: async () =>
+          JSON.stringify({
+            error: 'ROUTE_NOT_ALLOWED',
+            code: 'ROUTE_NOT_ALLOWED',
+            message: 'Route not permitted',
+          }),
+      })),
+    (err) => err.code === 'ROUTE_NOT_ALLOWED' && err.upstream === false,
+  );
+
+  // Third-party vendor 429 without ApiClay ownCode is marked upstream
+  await assert.rejects(
+    () =>
+      core.executeApiClayRequest(gwReq, async () => ({
+        ok: false,
+        status: 429,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        text: async () => JSON.stringify({ message: 'Vendor quota exceeded' }),
+      })),
+    (err) => err.code === 'CALLED_API_RATE_LIMIT' && err.upstream === true && /not from your ApiClay account/.test(err.message),
+  );
+});

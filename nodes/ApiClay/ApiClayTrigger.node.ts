@@ -10,6 +10,9 @@ import type {
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const core = require('../../lib/apiclay-core');
 
+const DEFAULT_TOLERANCE_SECONDS = 300;
+const EXPECTED_WEBHOOK_EVENT = 'monitor.changed';
+
 export class ApiClayTrigger implements INodeType {
   description: INodeTypeDescription = {
     displayName: 'ApiClay Monitor Trigger',
@@ -18,7 +21,7 @@ export class ApiClayTrigger implements INodeType {
     group: ['trigger'],
     version: 1,
     description:
-      'Starts a workflow when an ApiClay Scheduled Monitor fires a signed monitor.changed webhook (supports auto-registration via /v1/monitors)',
+      'Starts a workflow when an API or web page watched by a scheduled monitor changes.',
     defaults: {
       name: 'ApiClay Monitor Trigger',
     },
@@ -40,19 +43,19 @@ export class ApiClayTrigger implements INodeType {
     ],
     properties: [
       {
-        displayName: 'Auto-Manage Monitor via /v1/monitors',
+        displayName: 'Auto-Manage Monitor',
         name: 'autoManageMonitor',
         type: 'boolean',
         default: true,
         description:
-          'When enabled, n8n automatically creates the ApiClay Scheduled Monitor via POST /v1/monitors on activation and deletes it via DELETE /v1/monitors/<id> on deactivation.',
+          'When enabled, n8n creates the scheduled monitor on workflow activation with an auto-generated signing secret and deletes it on deactivation.',
       },
       {
         displayName: 'Monitor Name',
         name: 'monitorName',
         type: 'string',
         required: true,
-        default: 'n8n ApiClay Monitor',
+        default: 'n8n Monitor',
         displayOptions: { show: { autoManageMonitor: [true] } },
       },
       {
@@ -85,18 +88,59 @@ export class ApiClayTrigger implements INodeType {
         displayOptions: { show: { autoManageMonitor: [true] } },
       },
       {
-        displayName: 'Target Query Parameters (JSON)',
-        name: 'targetQuery',
+        displayName: 'Target Query Parameters',
+        name: 'targetQueryUi',
+        type: 'fixedCollection',
+        typeOptions: { multipleValues: true },
+        placeholder: 'Add Parameter',
+        default: {},
+        description: 'Optional query parameters sent when the monitor polls the route.',
+        displayOptions: { show: { autoManageMonitor: [true] } },
+        options: [
+          {
+            displayName: 'Parameter',
+            name: 'parameter',
+            values: [
+              { displayName: 'Name', name: 'name', type: 'string', default: '' },
+              { displayName: 'Value', name: 'value', type: 'string', default: '' },
+            ],
+          },
+        ],
+      },
+      {
+        displayName: 'Target Request Body (JSON)',
+        name: 'targetBody',
         type: 'json',
         default: '{}',
+        description: 'Optional JSON body sent when Target HTTP Method is POST.',
+        displayOptions: { show: { autoManageMonitor: [true], targetMethod: ['POST'] } },
+      },
+      {
+        displayName: 'Target Custom Headers',
+        name: 'targetHeadersUi',
+        type: 'fixedCollection',
+        typeOptions: { multipleValues: true },
+        placeholder: 'Add Header',
+        default: {},
+        description: 'Optional public headers declared by the target route.',
         displayOptions: { show: { autoManageMonitor: [true] } },
+        options: [
+          {
+            displayName: 'Header',
+            name: 'parameter',
+            values: [
+              { displayName: 'Name', name: 'name', type: 'string', default: '' },
+              { displayName: 'Value', name: 'value', type: 'string', default: '' },
+            ],
+          },
+        ],
       },
       {
         displayName: 'Check Interval (Seconds)',
         name: 'intervalSeconds',
         type: 'number',
         default: 3600,
-        description: 'How often ApiClay polls the route in seconds.',
+        description: 'How often the route is checked, in seconds.',
         displayOptions: { show: { autoManageMonitor: [true] } },
       },
       {
@@ -111,11 +155,13 @@ export class ApiClayTrigger implements INodeType {
         displayOptions: { show: { autoManageMonitor: [true] } },
       },
       {
-        displayName: 'JSONPath Expressions (Comma-Separated)',
+        displayName: 'JSONPath Expressions',
         name: 'diffPaths',
         type: 'string',
+        typeOptions: { rows: 3 },
         default: '',
-        placeholder: 'data.items[0].price, data.status',
+        placeholder: 'data.items[0].price\ndata.status',
+        description: 'One JSONPath expression per line to watch for changes.',
         displayOptions: { show: { autoManageMonitor: [true], diffMode: ['jsonpath'] } },
       },
       {
@@ -126,22 +172,8 @@ export class ApiClayTrigger implements INodeType {
         required: true,
         default: '',
         description:
-          'Signing secret (8-256 characters) registered with ApiClay Scheduled Monitors and verified against X-ApiClay-Signature-256.',
-      },
-      {
-        displayName: 'Timestamp Tolerance (Seconds)',
-        name: 'toleranceSeconds',
-        type: 'number',
-        typeOptions: { minValue: 0, maxValue: 3600 },
-        default: 300,
-        description: 'Reject webhooks whose X-ApiClay-Timestamp differs from current time by more than this many seconds (0 disables replay check).',
-      },
-      {
-        displayName: 'Expected Event',
-        name: 'expectedEvent',
-        type: 'string',
-        default: 'monitor.changed',
-        description: 'Only accept deliveries matching this X-ApiClay-Event header value.',
+          'Only needed when Auto-Manage Monitor is turned off. Enter the signing secret from your ApiClay dashboard monitor.',
+        displayOptions: { show: { autoManageMonitor: [false] } },
       },
     ],
   };
@@ -159,16 +191,53 @@ export class ApiClayTrigger implements INodeType {
 
         const res = await core.executeApiClayRequest(core.buildMonitorListRequest({ baseUrl, apiKey }));
         const monitors = Array.isArray(res.data && res.data.monitors) ? res.data.monitors : [];
-        const existing = monitors.find(
+        const storedMonitorId = staticData.monitorId ? String(staticData.monitorId) : '';
+        const exact = storedMonitorId
+          ? monitors.find((m: Record<string, unknown>) => m && String(m.monitor_id || '') === storedMonitorId)
+          : undefined;
+        const sameUrl = monitors.filter(
           (m: Record<string, unknown>) =>
-            (staticData.monitorId && m.monitor_id === staticData.monitorId) ||
-            (m.webhook && (m.webhook as Record<string, unknown>).url === webhookUrl),
+            m && m.webhook && (m.webhook as Record<string, unknown>).url === webhookUrl,
         );
-        if (existing && existing.monitor_id) {
-          staticData.monitorId = existing.monitor_id;
+
+        const deleteMonitorSafe = async (id: string): Promise<void> => {
+          try {
+            await core.executeApiClayRequest(
+              core.buildMonitorDeleteRequest({ baseUrl, apiKey, monitorId: id }),
+            );
+          } catch (err) {
+            if (!err || (err as { status?: number }).status !== 404) {
+              throw err;
+            }
+          }
+        };
+
+        if (exact && exact.monitor_id && staticData.webhookSecret) {
+          const keepId = String(exact.monitor_id);
+          // Delete any duplicate monitors pointing at the same webhookUrl so only the verified monitor fires
+          for (const dup of sameUrl) {
+            const dupId = dup && dup.monitor_id ? String(dup.monitor_id) : '';
+            if (dupId && dupId !== keepId) {
+              await deleteMonitorSafe(dupId);
+            }
+          }
+          staticData.monitorId = keepId;
           return true;
         }
+
+        // No exact stored monitor+secret match: delete all orphaned monitors for this webhookUrl before recreating
+        const orphanIds = new Set<string>();
+        for (const m of sameUrl) {
+          if (m && m.monitor_id) orphanIds.add(String(m.monitor_id));
+        }
+        if (exact && exact.monitor_id) {
+          orphanIds.add(String(exact.monitor_id));
+        }
+        for (const orphanId of orphanIds) {
+          await deleteMonitorSafe(orphanId);
+        }
         delete staticData.monitorId;
+        delete staticData.webhookSecret;
         return false;
       },
 
@@ -181,28 +250,45 @@ export class ApiClayTrigger implements INodeType {
         const apiKey = String(credentials.apiKey || '');
         const baseUrl = String(credentials.baseUrl || core.DEFAULT_BASE_URL);
 
+        const generatedSecret = core.generateWebhookSecret();
+        const method = this.getNodeParameter('targetMethod', 'GET') as string;
         const diffMode = this.getNodeParameter('diffMode', 'sha256') as string;
         const diff: Record<string, unknown> = { mode: diffMode };
         if (diffMode === 'jsonpath') {
-          const rawPaths = String(this.getNodeParameter('diffPaths', '') || '');
-          diff.paths = rawPaths.split(',').map((s) => s.trim()).filter(Boolean);
+          const paths = core.parseEntries(this.getNodeParameter('diffPaths', ''), 'JSONPath Expressions');
+          if (paths) diff.paths = paths;
+        }
+
+        const queryUi = this.getNodeParameter('targetQueryUi', {}) as IDataObject;
+        const headersUi = this.getNodeParameter('targetHeadersUi', {}) as IDataObject;
+        const target: Record<string, unknown> = {
+          vendor: this.getNodeParameter('targetVendor', '') as string,
+          path: this.getNodeParameter('targetPath', '') as string,
+          method,
+        };
+        const parsedQuery = core.parsePairs(queryUi, 'Target Query Parameters');
+        if (parsedQuery) target.query = parsedQuery;
+        const parsedHeaders = core.parsePairs(headersUi, 'Target Custom Headers');
+        if (parsedHeaders) target.headers = parsedHeaders;
+        if (method !== 'GET') {
+          const parsedBody = core.parseRequestBody(
+            method,
+            this.getNodeParameter('targetBody', '{}'),
+            'Target Request Body (JSON)',
+          );
+          if (parsedBody && Object.keys(parsedBody).length > 0) target.body = parsedBody;
         }
 
         const monitor = {
-          name: this.getNodeParameter('monitorName', 'n8n ApiClay Monitor') as string,
-          target: {
-            vendor: this.getNodeParameter('targetVendor', '') as string,
-            path: this.getNodeParameter('targetPath', '') as string,
-            method: this.getNodeParameter('targetMethod', 'GET') as string,
-            query: core.parseJsonObjectInput(this.getNodeParameter('targetQuery', '{}'), 'targetQuery'),
-          },
+          name: this.getNodeParameter('monitorName', 'n8n Monitor') as string,
+          target,
           schedule: {
             interval_seconds: this.getNodeParameter('intervalSeconds', 3600) as number,
           },
           diff,
           webhook: {
             url: webhookUrl,
-            secret: this.getNodeParameter('webhookSecret', '') as string,
+            secret: generatedSecret,
           },
           active: true,
         };
@@ -214,6 +300,7 @@ export class ApiClayTrigger implements INodeType {
           return false;
         }
         staticData.monitorId = monitorId;
+        staticData.webhookSecret = generatedSecret;
         return true;
       },
 
@@ -222,6 +309,7 @@ export class ApiClayTrigger implements INodeType {
         if (!autoManage) return true;
         const staticData = this.getWorkflowStaticData('node');
         const monitorId = staticData.monitorId ? String(staticData.monitorId) : '';
+        delete staticData.webhookSecret;
         if (!monitorId) return true;
         const credentials = await this.getCredentials('apiClayApi');
         const apiKey = String(credentials.apiKey || '');
@@ -249,9 +337,11 @@ export class ApiClayTrigger implements INodeType {
     };
     const res = this.getResponseObject();
 
-    const webhookSecret = this.getNodeParameter('webhookSecret', '') as string;
-    const toleranceSeconds = this.getNodeParameter('toleranceSeconds', 300) as number;
-    const expectedEvent = this.getNodeParameter('expectedEvent', 'monitor.changed') as string;
+    const autoManage = this.getNodeParameter('autoManageMonitor', true) as boolean;
+    const staticData = this.getWorkflowStaticData('node');
+    const webhookSecret = autoManage
+      ? String(staticData.webhookSecret || '')
+      : String(this.getNodeParameter('webhookSecret', '') || '');
 
     const rawBody =
       req.rawBody !== undefined
@@ -264,8 +354,8 @@ export class ApiClayTrigger implements INodeType {
       secret: webhookSecret,
       headers: req.headers,
       rawBody,
-      toleranceSeconds,
-      expectedEvent,
+      toleranceSeconds: DEFAULT_TOLERANCE_SECONDS,
+      expectedEvent: EXPECTED_WEBHOOK_EVENT,
     });
 
     if (!verification.valid) {
@@ -288,16 +378,17 @@ export class ApiClayTrigger implements INodeType {
       }
     }
 
+    const normalized = core.withIsoDates(payload) as IDataObject;
     return {
       workflowData: [
         this.helpers.returnJsonArray([
           {
-            ...payload,
+            ...normalized,
             _apiclay: {
               verified: true,
               event: verification.event,
               deliveryId: verification.deliveryId,
-              timestamp: verification.timestamp,
+              timestamp: core.isoTime(verification.timestamp),
             },
           },
         ]),

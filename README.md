@@ -1,6 +1,6 @@
 # ApiClay for n8n (n8n-nodes-apiclay): API Gateway, Web Scraping and AI Agent Tool
 
-Connect n8n workflows and AI Agents to 1,500+ APIs, scrape webpages to Markdown or JSON, run bulk Websets, and trigger on auto-managed signed webhooks.
+Connect n8n workflows and AI Agents to 1,500+ APIs, scrape web pages to Markdown or JSON, run bulk Websets, and trigger on auto-managed signed webhooks.
 
 ## Why Use ApiClay with n8n
 
@@ -8,28 +8,23 @@ Most n8n workflows that pull external data require separate credentials, fragile
 
 - **One API key, 1,500+ APIs**: Discover and call third-party REST APIs, database APIs, and multi-source aggregators through `/v1/api/<vendor>/<path>` and `/v1/mcp`.
 - **Automatic refunds on failed calls**: ApiClay uses vendor free trials first, then active plans, then pay-as-you-go credits, and refunds failed calls automatically.
-- **Built-in browser rendering and HTML parsing**: Convert dynamic web pages into Markdown, Page JSON, DOM JSON, semantic trees, links, or text without maintaining Playwright or Puppeteer servers.
-- **Native n8n AI Agent tool support**: The `ApiClay` node sets `usableAsTool: true`, so LLM agents in n8n can search the catalog, read schemas, call routes, run background async calls (`X-ApiClay-Async`), and extract URLs directly.
+- **Built-in browser rendering, HTML parsing, and binary files**: Convert dynamic web pages into Markdown, Page JSON, DOM JSON, semantic trees, links, screenshots (PNG), or PDFs without maintaining Playwright or Puppeteer servers. Binary responses are attached as n8n binary data automatically.
+- **Dynamic resource dropdowns**: Pick existing Scheduled Monitors, Websets, Automations, and Client Apps directly from live dropdown menus inside n8n.
+- **Native n8n AI Agent tool support**: The `ApiClay` node sets `usableAsTool: true`, so LLM agents in n8n can search the catalog, read schemas, call routes, run background async calls, and extract URLs directly.
 
 ## Key Features
 
-- **ApiClay API Credentials (`apiClayApi`)**: Stores your `apiclay_*` buyer API key and optional Gateway Base URL (`https://api.apiclay.com`). Connection testing runs a free `POST /v1/mcp` `ping` check.
+- **ApiClay API Credentials (`apiClayApi`)**: Stores your `apiclay_*` buyer API key, optional Gateway Base URL (`https://api.apiclay.com`), and optional own-proxy host, username, and password. Connection testing runs a free `POST /v1/mcp` `ping` check.
 - **ApiClay Action and AI Agent Node (`ApiClay`)**:
-  - **Catalog and Calling (`searchApis`, `describeApi`, `callRoute`)**: Calls `apiclay_search_apis` and `apiclay_describe_api` on `/v1/mcp` (free), and invokes any route at `/v1/api/<vendor>/<path>` with query params, JSON bodies, custom public headers, `X-Request-ID`, `X-ApiClay-Async`, and HTML/render/proxy overrides.
-  - **URL Extraction (`extractUrl`, `extractUrlMcp`)**: Extracts a single URL via `GET /v1/api/apiclay/extract`, batches 1 to 20 URLs via `POST /v1/api/apiclay/extract` (parsing `application/x-ndjson`), or calls the dedicated `apiclay_extract_url` MCP tool. Supports `markdown`, `page_json`, `json`, `semantic_tree`, `text`, `links`, and `xhr_json`.
-  - **Client Apps Lifecycle (`listClientApps`, `createClientApp`, `addClientApp`, `updateClientApp`, `callAsClientApp`)**: Calls all five Client Apps MCP tools on `/v1/mcp` to list apps and daily spend, provision public `app_*` web/iOS/Android Client Apps with SDK install/start/call code, add routes or `https://` origins, pause/resume or adjust limits, and test-call routes under the app's permission group.
-  - **Scheduled Monitors (`listMonitors`, `getMonitor`, `createMonitor`, `updateMonitor`, `deleteMonitor`, `runMonitor`, `getMonitorDeliveries`)**: Full CRUD, on-demand run (`POST /v1/monitors/<id>/run`), and delivery logs (`GET /v1/monitors/<id>/deliveries`).
-  - **Bulk Websets (`listWebsets`, `createWebset`, `getWebset`, `getWebsetRows`, `exportWebset`, `controlWebset`)**: Create up to 10,000-row enrichment or extract jobs via `POST /v1/websets`, paginate rows, export JSONL/CSV download links, and pause, resume, cancel, or delete jobs.
-  - **Account, Pricing, Automations, and Publishing (`getAccountStatus`, `getPricingCatalog`, `listAutomations`, `createAutomation`, `listAutomationRuns`, `importSpec`, `createApi`)**: Read live credit balances and proxy pricing, manage Automations, parse pasted cURL/OpenAPI/Postman/HAR/Recorder specs via `POST /v1/import`, and create public or private API listings (`status` + `is_active`) via `POST /v1/apis`.
-- **ApiClay Monitor Trigger (`ApiClayTrigger`)**: Supports automatic monitor lifecycle registration (`GET/POST/DELETE /v1/monitors`) when activating or deactivating an n8n workflow, verifies `X-ApiClay-Signature-256` with `crypto.timingSafeEqual` and timestamp replay protection, and rejects invalid deliveries with HTTP `401`.
-- **Verified Node Metadata**: Ships `ApiClay.node.json` and `ApiClayTrigger.node.json` codex files, [PRIVACY.md](PRIVACY.md), and an MIT `LICENSE` for n8n Community Node verification. Supports all 18 ApiClay MCP tools plus the `/v1/` REST API and `/v1/api/apiclay/extract`.
-
-## Common Use Cases
-
-1. **AI Agent research and RAG ingestion**: Attach the `ApiClay` node as a tool to an n8n AI Agent so it can find data APIs, inspect their parameters, and pull clean Markdown from live webpages into your vector store.
-2. **Competitor price and availability alerts**: Add `ApiClay Monitor Trigger` with Auto-Manage Monitor enabled so n8n registers a Scheduled Monitor via `POST /v1/monitors`, verifies incoming `monitor.changed` webhooks, and posts alerts to Slack, Teams, or email.
-3. **Large-scale enrichment with Websets**: Submit up to 10,000 rows in one `Create Webset` call with a `max_cost_credits` cap, poll `Get Webset Status`, and pull structured results or JSONL/CSV exports.
-4. **JavaScript-heavy web scraping without headless browser ops**: Switch `Render Mode` to `auto` or `js` with `X-ApiClay-Html: markdown` or `page_json` to pull structured data from SPAs.
+  - **Catalog and Calling (`searchApis`, `describeApi`, `callRoute`)**: Searches and describes APIs for free, calls any route with key-value query parameters and headers, supports `screenshot`/`screenshot_full`/`pdf` binary file attachments, background async runs, and optional own-proxy routing from your credential.
+  - **URL Extraction (`extractUrl`, `extractUrlMcp`)**: Extracts a single URL or batches up to 20 URLs (parsing NDJSON results) with metered proxy pools or your credential's own proxy. Supports `markdown`, `page_json`, `json`, `semantic_tree`, `text`, `links`, and `xhr_json`.
+  - **Client Apps Lifecycle (`listClientApps`, `createClientApp`, `addClientApp`, `updateClientApp`, `callAsClientApp`)**: Lists apps with pagination, creates public `app_*` web/iOS/Android apps with SDK snippets, adds routes or `https://` origins, pauses/resumes or updates limits, and test-calls routes.
+  - **Scheduled Monitors (`listMonitors`, `getMonitor`, `createMonitor`, `updateMonitor`, `deleteMonitor`, `runMonitor`, `getMonitorDeliveries`)**: Full CRUD with quick Active/Paused toggle on `updateMonitor`, automatic 32-byte webhook secret generation on `createMonitor`, on-demand runs, and delivery logs with ISO 8601 timestamps.
+  - **Bulk Websets (`listWebsets`, `createWebset`, `getWebset`, `getWebsetRows`, `exportWebset`, `controlWebset`)**: Creates up to 10,000-row enrichment or extract jobs, checks live progress (`status: "done"`, `counts.total`), paginates rows, exports JSONL/CSV download links, and pauses, resumes (with optional `max_cost_credits`), cancels, or deletes jobs.
+  - **Async Run Control (`getAsyncRun`, `cancelAsyncRun`, `approveAsyncRun`)**: Polls status (`GET /v1/api/apiclay/runs/<run_id>`), cancels (`DELETE /v1/api/apiclay/runs/<run_id>`), or approves Stage 2 runs (`POST /v1/api/apiclay/runs/<run_id>/approve`).
+  - **Account, Pricing, Automations, and Publishing (`getAccountStatus`, `getPricingCatalog`, `listAutomations`, `createAutomation`, `listAutomationRuns`, `importSpec`, `createApi`)**: Reads credit balances (`timezone`, 1-7 `days`, `start_date`), live proxy pricing, saved automations, pasted cURL/OpenAPI/Postman/HAR/Recorder imports, and public or private API listings.
+- **ApiClay Monitor Trigger (`ApiClayTrigger`)**: Automatically creates the monitor with an auto-generated 32-byte signing secret on activation, deletes it on deactivation, supports `GET` and `POST` targets (query, body, headers, JSONPath diffs), verifies `X-ApiClay-Signature-256` with `crypto.timingSafeEqual` and 300-second replay protection, and emits ISO 8601 timestamps.
+- **Verified Node Metadata**: Ships `ApiClay.node.json` and `ApiClayTrigger.node.json` codex files, [PRIVACY.md](PRIVACY.md), and an MIT `LICENSE` for n8n Community Node verification.
 
 ## Quick Start and Installation
 
@@ -58,60 +53,34 @@ Set **Operation** to `Call Route` and provide:
 - **Vendor Username**: `acme-data`
 - **Route Path**: `v2/products`
 - **HTTP Method**: `GET`
-- **Query Parameters (JSON)**:
+- **Query Parameters**: add `q = wireless headphones` and `page = 1`
 
-```json
-{
-  "q": "wireless headphones",
-  "page": 1
-}
-```
-
-For slow routes, enable **Run Asynchronously (X-ApiClay-Async)** under Additional Options and poll `/v1/api/apiclay/runs/<id>`.
+For slow routes (more than 30 seconds), enable **Run Asynchronously** under Additional Options and use **Get Async Run Status**, **Cancel Async Run**, or **Approve Async Run** with the returned `run_id`. For screenshots or PDFs, choose `Screenshot (PNG)`, `Full-Page Screenshot (PNG)`, or `PDF Document` in **HTML Output Mode** and the file is attached under the item's `binary.data` field.
 
 ### Extract a Webpage as Clean Markdown
 
 Set **Operation** to `Extract URL`:
 
-- **Extract Mode**: `Single URL (GET)`
+- **Extract Mode**: `Single URL`
 - **Target URL**: `https://example.com/pricing`
-- **Output Mode**: `markdown`
-- **Render Mode**: `auto`
-- **CSS Selector** (optional): `main, article`
-- **Proxy Source**: `ApiClay Metered Proxy` (`residential`, country `US`, cap `2000000` bytes)
+- **Output Mode**: `Markdown`
+- **Render Mode**: `Auto (Static then JS)`
+- **Proxy Source**: `ApiClay Metered Proxy` (or `Use My Own Proxy (From Credential)`)
 
-To extract up to 20 URLs in one request, switch **Extract Mode** to `Batch URLs (POST, up to 20)` and paste one URL per line or a JSON array.
+To extract up to 20 URLs in one request, switch **Extract Mode** to `Batch URLs (Up to 20)` and enter one URL per line. For larger or slow jobs, use `Create Webset` with `kind: "extract"`.
 
 ### Receive Auto-Managed Signed Scheduled Monitor Webhooks
 
 1. Add **ApiClay Monitor Trigger** to an n8n workflow and select your **ApiClay API** credential.
-2. Keep **Auto-Manage Monitor via /v1/monitors** enabled, fill in **Target Vendor Username**, **Target Route Path**, **Check Interval (Seconds)** (300 to 604800), and an 8-256 character **Webhook Secret**.
-3. Activate the workflow. n8n calls `POST /v1/monitors` with its Production Webhook URL and deletes the monitor via `DELETE /v1/monitors/<id>` if you deactivate the workflow.
-4. Incoming deliveries are verified before execution and pass `monitor_id`, `vendor`, `path`, `previous_hash`, `current_hash`, `sample` (UTF-8 string), and `_apiclay` delivery metadata to downstream nodes.
+2. Keep **Auto-Manage Monitor** enabled and enter **Target Vendor Username**, **Target Route Path**, and **Check Interval (Seconds)**.
+3. Activate the workflow. n8n generates a random 32-byte signing secret automatically, creates the monitor, verifies every incoming delivery against `X-ApiClay-Signature-256`, and deletes the monitor on deactivation.
 
 ## Security and Privacy
 
-- **Zero runtime dependencies**: The package relies only on Node.js built-ins and the `n8n-workflow` peer dependency.
-- **Credential protection**: Your API key is stored encrypted by n8n and sent only in the `Authorization: Bearer` header. Caller-supplied custom headers cannot override `Authorization`, `Host`, `Cookie`, or `Proxy-Authorization`.
-- **Input and path validation**: Vendor slugs, resource IDs, and route paths reject traversal segments (`..`, `%2e`, `%2f`, `%5c`) and control characters, and public `app_*` Client App ID inputs reject secret `apiclay_*` API keys. Server-side business rules are enforced authoritatively by the ApiClay gateway.
-- **Timing-safe HMAC verification**: `ApiClayTrigger` computes `sha256=HMAC_SHA256(secret, "<X-ApiClay-Timestamp>.<raw body>")` over raw request bytes, compares digests with `crypto.timingSafeEqual`, checks the event header (`monitor.changed`), and rejects stale timestamps outside the configured tolerance window with HTTP `401`.
-
-## FAQ
-
-### Does searching, describing, or checking account status cost credits?
-No. `Search APIs`, `Describe API`, `List/Create/Add/Update Client App`, `List/Get/Delete Monitors`, `List Monitor Deliveries`, `List/Get/Rows/Export Websets`, `Get Account Status`, `Get Pricing Catalog`, `List Automations`, `List Automation Runs`, and `Import Spec` are free. Only `Call Route`, `Extract URL`, `Call as Client App`, `Run Monitor Now`, scheduled monitor runs, and Webset row executions spend credits.
-
-### What happens if an upstream API or webpage extraction fails?
-ApiClay refunds failed gateway calls and failed URLs in a batch extraction automatically. You are only charged for successful responses.
-
-### Why is a proxy configuration required for Extract URL?
-`/v1/api/apiclay/extract` always routes traffic through either an ApiClay metered proxy pool (`{"apiclay":"residential","country":"US","cap_bytes":2000000}`) or your own proxy (`{"hostname":"host:port","username":"","password":""}`). Setting `cap_bytes` caps maximum metered bandwidth per request.
-
-### Can I use this node with n8n AI Agents?
-Yes. `ApiClay.node.ts` sets `usableAsTool: true`, so you can attach it directly to an AI Agent node in n8n.
-
-### Can I point the node at a custom or dedicated ApiClay gateway?
-Yes. Change **Gateway Base URL** in your `ApiClay API` credential from `https://api.apiclay.com` to your dedicated gateway origin.
+- **Zero runtime dependencies**: Relies only on Node.js built-ins and the `n8n-workflow` peer dependency.
+- **Credential protection**: Your API key and optional own-proxy password are stored encrypted by n8n. Saved own-proxy passwords are only sent to the matching proxy host. Caller headers cannot override `Authorization`, `Host`, `Cookie`, or `Proxy-Authorization`.
+- **Clear error attribution**: ApiClay authentication (`401`/`403` `AUTH_FAILED`) and credit balance (`402` `INSUFFICIENT_BALANCE`) errors are distinguished from `401`/`402` responses returned by an upstream vendor API.
+- **Timing-safe HMAC verification**: `ApiClayTrigger` computes `sha256=HMAC_SHA256(secret, "<X-ApiClay-Timestamp>.<raw body>")` over raw request bytes, compares digests with `crypto.timingSafeEqual`, checks the `monitor.changed` event header, and enforces a 300-second replay window.
 
 ## Local Development and Testing
 
@@ -123,7 +92,7 @@ npm install
 npm run build
 ```
 
-You can also scan the built package with the n8n community package linter before publishing to npm:
+Scan the built package before publishing to npm:
 
 ```bash
 npx @n8n/scan-community-package n8n-nodes-apiclay

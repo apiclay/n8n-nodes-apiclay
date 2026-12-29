@@ -1,7 +1,9 @@
 import type {
   IDataObject,
   IExecuteFunctions,
+  ILoadOptionsFunctions,
   INodeExecutionData,
+  INodePropertyOptions,
   INodeType,
   INodeTypeDescription,
 } from 'n8n-workflow';
@@ -9,6 +11,18 @@ import { NodeOperationError } from 'n8n-workflow';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const core = require('../../lib/apiclay-core');
+
+function binaryFileNameFromContentType(contentType: string): string {
+  const ct = String(contentType || '').toLowerCase();
+  if (ct.includes('image/png')) return 'response.png';
+  if (ct.includes('image/jpeg') || ct.includes('image/jpg')) return 'response.jpg';
+  if (ct.includes('image/webp')) return 'response.webp';
+  if (ct.includes('image/gif')) return 'response.gif';
+  if (ct.includes('application/pdf')) return 'response.pdf';
+  if (ct.includes('spreadsheetml') || ct.includes('ms-excel')) return 'response.xlsx';
+  if (ct.includes('zip')) return 'response.zip';
+  return 'response.bin';
+}
 
 export class ApiClay implements INodeType {
   description: INodeTypeDescription = {
@@ -19,7 +33,7 @@ export class ApiClay implements INodeType {
     version: 1,
     subtitle: '={{$parameter["operation"]}}',
     description:
-      'Search, inspect, and call ApiClay marketplace APIs, extract webpages, and manage Client Apps, Monitors, Websets, Automations, and API listings',
+      'Search, inspect, and call marketplace APIs, extract web pages, and manage client apps, scheduled monitors, bulk websets, automations, and API listings.',
     defaults: {
       name: 'ApiClay',
     },
@@ -42,188 +56,222 @@ export class ApiClay implements INodeType {
           {
             name: 'Search APIs',
             value: 'searchApis',
-            description: 'Search the ApiClay marketplace via MCP (free; calls no billable route)',
-            action: 'Search ApiClay marketplace APIs',
+            description: 'Finds APIs in the marketplace by keyword, category, or type. Free.',
+            action: 'Search marketplace APIs',
           },
           {
             name: 'Describe API',
             value: 'describeApi',
-            description: 'Inspect routes, inputs, pricing, and examples for a vendor API (free)',
+            description: 'Finds the routes, inputs, pricing, and examples of a vendor API. Free.',
             action: 'Describe a vendor API',
           },
           {
             name: 'Call Route',
             value: 'callRoute',
-            description: 'Call any ApiClay marketplace route via /v1/api/<vendor>/<path> (supports X-ApiClay-Async)',
-            action: 'Call an ApiClay API route',
+            description: 'Calls any marketplace API route. Supports binary file outputs and background async runs. Uses credits.',
+            action: 'Call a marketplace API route',
           },
           {
             name: 'Extract URL',
             value: 'extractUrl',
-            description: 'Extract clean Markdown, JSON, links, or text from 1 or up to 20 URLs via /v1/api/apiclay/extract',
-            action: 'Extract data from webpage URLs',
+            description: 'Extracts clean Markdown, JSON, links, or text from 1 or up to 20 web pages. Uses credits.',
+            action: 'Extract data from web page URLs',
           },
           {
-            name: 'Extract URL (MCP Tool)',
+            name: 'Extract URL via MCP',
             value: 'extractUrlMcp',
-            description: 'Extract 1 or up to 20 webpages via dedicated MCP tool apiclay_extract_url (billed)',
-            action: 'Extract URLs via MCP tool',
+            description: 'Extracts 1 or up to 20 web pages through the MCP extraction tool. Uses credits.',
+            action: 'Extract URLs via MCP',
           },
           {
             name: 'List Client Apps',
             value: 'listClientApps',
-            description: 'List Client Apps or inspect one app, today stats, and SDK snippets via MCP (free)',
-            action: 'List ApiClay Client Apps',
+            description: 'Lists client apps or inspects one app, daily usage, and SDK snippets. Free.',
+            action: 'List client apps',
           },
           {
             name: 'Create Client App',
             value: 'createClientApp',
-            description: 'Create a public web, iOS, or Android Client App with allowed routes and origins via MCP (free)',
-            action: 'Create an ApiClay Client App',
+            description: 'Creates a public web, iOS, or Android client app with allowed routes and origins. Free.',
+            action: 'Create a client app',
           },
           {
             name: 'Add to Client App',
             value: 'addClientApp',
-            description: 'Add API routes or https:// web origins to an existing Client App via MCP (free)',
-            action: 'Add routes or origins to a Client App',
+            description: 'Adds allowed API routes or https:// web origins to an existing client app. Free.',
+            action: 'Add routes or origins to a client app',
           },
           {
             name: 'Update Client App',
             value: 'updateClientApp',
-            description: 'Pause/resume, remove routes/origins, or update limits on a Client App via MCP (free)',
-            action: 'Update an ApiClay Client App',
+            description: 'Pauses or resumes a client app, removes routes or origins, or updates limits. Free.',
+            action: 'Update a client app',
           },
           {
             name: 'Call as Client App',
             value: 'callAsClientApp',
-            description: 'Test-call an allowed route as a Client App with its limits enforced via MCP (billed)',
-            action: 'Call a route as an ApiClay Client App',
+            description: 'Test-calls an allowed route as a client app with its limits enforced. Uses credits.',
+            action: 'Call a route as a client app',
           },
           {
             name: 'List Monitors',
             value: 'listMonitors',
-            description: 'List all Scheduled Monitors via GET /v1/monitors (free)',
-            action: 'List Scheduled Monitors',
+            description: 'Lists all scheduled monitors. Free.',
+            action: 'List scheduled monitors',
           },
           {
             name: 'Get Monitor',
             value: 'getMonitor',
-            description: 'Get one Scheduled Monitor with its last sample via GET /v1/monitors/<id> (free)',
-            action: 'Get a Scheduled Monitor',
+            description: 'Gets one scheduled monitor and its latest saved sample. Free.',
+            action: 'Get a scheduled monitor',
           },
           {
             name: 'Create Monitor',
             value: 'createMonitor',
-            description: 'Create a Scheduled Monitor via POST /v1/monitors',
-            action: 'Create a Scheduled Monitor',
+            description: 'Creates a scheduled monitor that watches a route for changes.',
+            action: 'Create a scheduled monitor',
           },
           {
             name: 'Update Monitor',
             value: 'updateMonitor',
-            description: 'Update or pause/resume a Scheduled Monitor via PUT /v1/monitors/<id>',
-            action: 'Update a Scheduled Monitor',
+            description: 'Pauses, resumes, or updates settings on a scheduled monitor.',
+            action: 'Update a scheduled monitor',
           },
           {
             name: 'Delete Monitor',
             value: 'deleteMonitor',
-            description: 'Delete a Scheduled Monitor and its delivery log via DELETE /v1/monitors/<id>',
-            action: 'Delete a Scheduled Monitor',
+            description: 'Permanently deletes a scheduled monitor and its delivery log.',
+            action: 'Delete a scheduled monitor',
           },
           {
             name: 'Run Monitor Now',
             value: 'runMonitor',
-            description: 'Run a Scheduled Monitor immediately via POST /v1/monitors/<id>/run (billed)',
-            action: 'Run a Scheduled Monitor now',
+            description: 'Runs a scheduled monitor immediately. Slow runs may still finish and bill if a step times out. Uses credits.',
+            action: 'Run a scheduled monitor now',
           },
           {
             name: 'List Monitor Deliveries',
             value: 'getMonitorDeliveries',
-            description: 'List recent webhook delivery attempts via GET /v1/monitors/<id>/deliveries (free)',
-            action: 'List Scheduled Monitor deliveries',
+            description: 'Lists recent webhook delivery attempts for a scheduled monitor. Free.',
+            action: 'List scheduled monitor deliveries',
           },
           {
             name: 'List Websets',
             value: 'listWebsets',
-            description: 'List bulk Webset jobs via GET /v1/websets (free)',
-            action: 'List Websets',
+            description: 'Lists bulk webset jobs. Free.',
+            action: 'List websets',
           },
           {
             name: 'Create Webset',
             value: 'createWebset',
-            description: 'Create a bulk Webset job (up to 10,000 rows) via POST /v1/websets (billed)',
-            action: 'Create a Webset job',
+            description: 'Submits up to 10,000 rows for background API enrichment or web page extraction. Uses credits.',
+            action: 'Create a bulk webset job',
           },
           {
             name: 'Get Webset Status',
             value: 'getWebset',
-            description: 'Check Webset progress, row counts, and spend via GET /v1/websets/<id> (free)',
-            action: 'Get Webset status',
+            description: 'Checks webset progress, counts, and spend. Terminal status is "done". Free.',
+            action: 'Get webset status',
           },
           {
             name: 'Get Webset Rows',
             value: 'getWebsetRows',
-            description: 'Fetch paginated Webset rows via GET /v1/websets/<id>/rows (free)',
-            action: 'Get Webset rows',
+            description: 'Fetches paginated result rows for a webset. Free.',
+            action: 'Get webset rows',
           },
           {
             name: 'Export Webset',
             value: 'exportWebset',
-            description: 'Request a JSONL or CSV download link via GET /v1/websets/<id>/export.<format> (free)',
-            action: 'Export Webset file',
+            description: 'Requests a JSONL or CSV download link for a webset. Free.',
+            action: 'Export webset file',
           },
           {
-            name: 'Control Webset (Pause/Resume/Cancel/Delete)',
+            name: 'Control Webset',
             value: 'controlWebset',
-            description: 'Pause, resume, cancel, or delete a Webset via /v1/websets/<id>',
-            action: 'Control a Webset job',
+            description: 'Pauses, resumes, cancels, or permanently deletes a webset job.',
+            action: 'Control a webset job',
           },
           {
             name: 'Get Account Status',
             value: 'getAccountStatus',
-            description: 'Fetch live credit balance, daily spend, and 30-day totals via GET /v1/account/status (free)',
+            description: 'Fetches live credit balance, 30-day totals, and daily spend for up to 7 days. Free.',
             action: 'Get account credit status',
           },
           {
             name: 'Get Pricing Catalog',
             value: 'getPricingCatalog',
-            description: 'Fetch live proxy pool prices, countries, and browser/CAPTCHA fees via GET /v1/pricing/catalog (free)',
-            action: 'Get ApiClay pricing catalog',
+            description: 'Fetches live proxy pool prices, countries, and browser or CAPTCHA fees. Free.',
+            action: 'Get pricing catalog',
           },
           {
             name: 'List Automations',
             value: 'listAutomations',
-            description: 'List saved Automations via GET /v1/automations (free)',
-            action: 'List Automations',
+            description: 'Lists saved automations. Free.',
+            action: 'List automations',
           },
           {
             name: 'Create Automation',
             value: 'createAutomation',
-            description: 'Create an Automation via POST /v1/automations',
-            action: 'Create an Automation',
+            description: 'Creates an automation. It is saved and does not run by itself.',
+            action: 'Create an automation',
           },
           {
             name: 'List Automation Runs',
             value: 'listAutomationRuns',
-            description: 'List Automation execution history via GET /v1/automations/runs (free)',
-            action: 'List Automation runs',
+            description: 'Lists execution history for automations. Free.',
+            action: 'List automation runs',
           },
           {
             name: 'Import Spec',
             value: 'importSpec',
-            description: 'Parse pasted cURL, OpenAPI, Postman, HAR, or Recorder text into route drafts via POST /v1/import (free)',
+            description: 'Parses pasted cURL, OpenAPI, Postman, HAR, or Recorder text into route drafts. Free.',
             action: 'Import API spec into drafts',
           },
           {
             name: 'Create API Listing',
             value: 'createApi',
-            description: 'Create a public or private API listing via POST /v1/apis (requires status and is_active)',
-            action: 'Create an ApiClay API listing',
+            description: 'Creates a public or private API listing.',
+            action: 'Create an API listing',
+          },
+          {
+            name: 'Get Async Run Status',
+            value: 'getAsyncRun',
+            description: 'Checks status and output for a background async run. Free.',
+            action: 'Get async run status',
+          },
+          {
+            name: 'Cancel Async Run',
+            value: 'cancelAsyncRun',
+            description: 'Cancels an active or approving background async run. Free.',
+            action: 'Cancel an async run',
+          },
+          {
+            name: 'Approve Async Run',
+            value: 'approveAsyncRun',
+            description: 'Approves a Stage 2 async run that is awaiting approval.',
+            action: 'Approve an async run',
           },
         ],
         default: 'callRoute',
       },
 
-      // ── Search APIs ──────────────────────────────────────────────────────
+      // -- Destructive Action Notices --
+      {
+        displayName: 'This action permanently deletes the scheduled monitor and its delivery log. This cannot be undone.',
+        name: 'deleteMonitorNotice',
+        type: 'notice',
+        default: '',
+        displayOptions: { show: { operation: ['deleteMonitor'] } },
+      },
+      {
+        displayName: 'Cancelling or deleting a webset cannot be undone.',
+        name: 'controlWebsetNotice',
+        type: 'notice',
+        default: '',
+        displayOptions: { show: { operation: ['controlWebset'], websetControlAction: ['cancel', 'delete'] } },
+      },
+
+      // -- Search APIs --
       {
         displayName: 'Search Query',
         name: 'query',
@@ -238,7 +286,7 @@ export class ApiClay implements INodeType {
         name: 'category',
         type: 'string',
         default: '',
-        description: 'Optional exact category name (case-insensitive)',
+        description: 'Optional exact category name (case-insensitive).',
         displayOptions: { show: { operation: ['searchApis'] } },
       },
       {
@@ -265,11 +313,11 @@ export class ApiClay implements INodeType {
         name: 'limit',
         type: 'number',
         default: 20,
-        description: 'Maximum number of APIs to return',
+        description: 'Maximum number of APIs to return.',
         displayOptions: { show: { operation: ['searchApis'] } },
       },
 
-      // ── Describe API, Call Route & Call as Client App: Vendor ────────────
+      // -- Describe API, Call Route & Call as Client App: Vendor --
       {
         displayName: 'Vendor Username',
         name: 'vendor',
@@ -277,11 +325,11 @@ export class ApiClay implements INodeType {
         required: true,
         default: '',
         placeholder: 'acme-data',
-        description: 'Vendor slug returned by Search APIs',
+        description: 'Vendor slug returned by Search APIs.',
         displayOptions: { show: { operation: ['describeApi', 'callRoute', 'callAsClientApp'] } },
       },
 
-      // ── Call Route & Call as Client App ──────────────────────────────────
+      // -- Call Route & Call as Client App --
       {
         displayName: 'Route Path',
         name: 'path',
@@ -289,7 +337,7 @@ export class ApiClay implements INodeType {
         required: true,
         default: '',
         placeholder: 'search',
-        description: 'Route path after /v1/api/<vendor>/ (or table name for database/spreadsheet APIs). Do not include query string.',
+        description: 'Route path from Describe API (or table name for database/spreadsheet APIs). Do not include query strings.',
         displayOptions: { show: { operation: ['callRoute', 'callAsClientApp'] } },
       },
       {
@@ -307,20 +355,40 @@ export class ApiClay implements INodeType {
         displayOptions: { show: { operation: ['callRoute', 'callAsClientApp'] } },
       },
       {
-        displayName: 'Query Parameters (JSON)',
+        displayName: 'Query Parameters',
+        name: 'queryParametersUi',
+        type: 'fixedCollection',
+        typeOptions: { multipleValues: true },
+        placeholder: 'Add Parameter',
+        default: {},
+        description: 'Key-value query parameters sent with the request.',
+        displayOptions: { show: { operation: ['callRoute', 'callAsClientApp'] } },
+        options: [
+          {
+            displayName: 'Parameter',
+            name: 'parameter',
+            values: [
+              { displayName: 'Name', name: 'name', type: 'string', default: '' },
+              { displayName: 'Value', name: 'value', type: 'string', default: '' },
+            ],
+          },
+        ],
+      },
+      {
+        displayName: 'Query Parameters (JSON Override)',
         name: 'queryParams',
         type: 'json',
-        default: '{}',
-        description: 'JSON object of query parameters to send with the request',
+        default: '',
+        description: 'Optional JSON object of query parameters. Merged with Query Parameters above.',
         displayOptions: { show: { operation: ['callRoute', 'callAsClientApp'] } },
       },
       {
         displayName: 'Request Body (JSON)',
         name: 'body',
         type: 'json',
-        default: '{}',
-        description: 'JSON request body for POST, PUT, PATCH, or DELETE routes',
-        displayOptions: { show: { operation: ['callRoute', 'callAsClientApp'], method: ['POST', 'PUT', 'PATCH', 'DELETE'] } },
+        default: '',
+        description: 'Optional JSON request body for POST, PUT, PATCH, or DELETE routes. Leave blank for GET or HEAD.',
+        displayOptions: { show: { operation: ['callRoute', 'callAsClientApp'] } },
       },
       {
         displayName: 'Additional Options',
@@ -331,17 +399,37 @@ export class ApiClay implements INodeType {
         displayOptions: { show: { operation: ['callRoute'] } },
         options: [
           {
-            displayName: 'Custom Headers (JSON)',
-            name: 'headers',
-            type: 'json',
-            default: '{}',
-            description: 'Additional public headers declared by the vendor route',
+            displayName: 'Custom Headers',
+            name: 'headersUi',
+            type: 'fixedCollection',
+            typeOptions: { multipleValues: true },
+            placeholder: 'Add Header',
+            default: {},
+            description: 'Additional public headers declared by the vendor route.',
+            options: [
+              {
+                displayName: 'Header',
+                name: 'parameter',
+                values: [
+                  { displayName: 'Name', name: 'name', type: 'string', default: '' },
+                  { displayName: 'Value', name: 'value', type: 'string', default: '' },
+                ],
+              },
+            ],
           },
           {
-            displayName: 'HTML Output Mode (X-ApiClay-Html)',
+            displayName: 'Custom Headers (JSON Override)',
+            name: 'headers',
+            type: 'json',
+            default: '',
+            description: 'Optional JSON object of additional public headers declared by the vendor route.',
+          },
+          {
+            displayName: 'HTML Output Mode',
             name: 'htmlMode',
             type: 'options',
             default: '',
+            description: 'Converts HTML responses into a structured format or binary capture (header X-ApiClay-Html).',
             options: [
               { name: 'Route Default', value: '' },
               { name: 'JSON DOM', value: 'json' },
@@ -351,15 +439,19 @@ export class ApiClay implements INodeType {
               { name: 'Visible Text', value: 'text' },
               { name: 'Links', value: 'links' },
               { name: 'Assets', value: 'assets' },
+              { name: 'Screenshot (PNG)', value: 'screenshot' },
+              { name: 'Full-Page Screenshot (PNG)', value: 'screenshot_full' },
+              { name: 'PDF Document', value: 'pdf' },
               { name: 'Intercepted XHR JSON', value: 'xhr_json' },
               { name: 'Raw HTML', value: 'raw' },
             ],
           },
           {
-            displayName: 'Render Mode (X-ApiClay-Render)',
+            displayName: 'Render Mode',
             name: 'renderMode',
             type: 'options',
             default: '',
+            description: 'Controls whether HTML pages use static HTTP or a headless browser (header X-ApiClay-Render).',
             options: [
               { name: 'Route Default', value: '' },
               { name: 'Auto (Static then JS)', value: 'auto' },
@@ -368,43 +460,53 @@ export class ApiClay implements INodeType {
             ],
           },
           {
-            displayName: 'CSS Selector (X-ApiClay-Html-Selector)',
+            displayName: 'CSS Selector',
             name: 'htmlSelector',
             type: 'string',
             default: '',
             placeholder: 'main, article',
+            description: 'Optional CSS selector to scope HTML extraction (header X-ApiClay-Html-Selector).',
           },
           {
-            displayName: 'Proxy Config (X-Proxy-Config JSON)',
+            displayName: 'Use My Own Proxy',
+            name: 'useOwnProxy',
+            type: 'boolean',
+            default: false,
+            description: 'Route this request through the own-proxy host, username, and password saved in your ApiClay credential.',
+          },
+          {
+            displayName: 'Proxy Config (JSON)',
             name: 'proxyConfig',
             type: 'json',
             default: '',
             placeholder: '{"apiclay":"residential","country":"US","cap_bytes":2000000}',
+            description: 'Optional proxy configuration JSON (header X-Proxy-Config). Ignored when Use My Own Proxy is enabled.',
           },
           {
-            displayName: 'Idempotency Request ID (X-Request-ID)',
+            displayName: 'Idempotency Key',
             name: 'requestId',
             type: 'string',
             default: '',
+            description: 'Optional request ID for idempotent retries (header X-Request-ID).',
           },
           {
-            displayName: 'Run Asynchronously (X-ApiClay-Async)',
+            displayName: 'Run Asynchronously',
             name: 'asyncMode',
             type: 'boolean',
             default: false,
-            description: 'Send X-ApiClay-Async: true for slow routes, then poll /v1/api/apiclay/runs/<id>. Not supported on apiclay/extract.',
+            description: 'For routes that take more than 30 seconds, returns a run ID immediately (header X-ApiClay-Async). Poll vendor "apiclay" path "runs/<run_id>" for the result. Not supported on extract.',
           },
         ],
       },
 
-      // ── Extract URL (REST & MCP) ─────────────────────────────────────────
+      // -- Extract URL (REST & MCP) --
       {
         displayName: 'Extract Mode',
         name: 'extractMode',
         type: 'options',
         options: [
-          { name: 'Single URL (GET)', value: 'single' },
-          { name: 'Batch URLs (POST, up to 20)', value: 'batch' },
+          { name: 'Single URL', value: 'single' },
+          { name: 'Batch URLs (Up to 20)', value: 'batch' },
         ],
         default: 'single',
         displayOptions: { show: { operation: ['extractUrl', 'extractUrlMcp'] } },
@@ -416,16 +518,18 @@ export class ApiClay implements INodeType {
         required: true,
         default: '',
         placeholder: 'https://example.com/pricing',
+        description: 'Public http(s) web page address. For slow or large extraction jobs, use Create Webset with kind "extract".',
         displayOptions: { show: { operation: ['extractUrl', 'extractUrlMcp'], extractMode: ['single'] } },
       },
       {
-        displayName: 'Target URLs (One Per Line or JSON Array)',
+        displayName: 'Target URLs',
         name: 'targetUrls',
         type: 'string',
         typeOptions: { rows: 4 },
         required: true,
         default: '',
         placeholder: 'https://example.com/a\nhttps://example.com/b',
+        description: 'One URL per line (or JSON array), up to 20 URLs. For larger or slow batches, use Create Webset with kind "extract".',
         displayOptions: { show: { operation: ['extractUrl', 'extractUrlMcp'], extractMode: ['batch'] } },
       },
       {
@@ -442,6 +546,7 @@ export class ApiClay implements INodeType {
           { name: 'Intercepted XHR JSON', value: 'xhr_json' },
         ],
         default: 'markdown',
+        description: 'Format returned for extracted page content (header X-ApiClay-Html).',
         displayOptions: { show: { operation: ['extractUrl', 'extractUrlMcp'] } },
       },
       {
@@ -454,6 +559,7 @@ export class ApiClay implements INodeType {
           { name: 'Headless Browser (JS)', value: 'js' },
         ],
         default: 'auto',
+        description: 'Static HTTP, headless browser rendering, or automatic escalation (header X-ApiClay-Render).',
         displayOptions: { show: { operation: ['extractUrl', 'extractUrlMcp'] } },
       },
       {
@@ -462,14 +568,15 @@ export class ApiClay implements INodeType {
         type: 'options',
         options: [
           { name: 'ApiClay Metered Proxy', value: 'apiclay' },
+          { name: 'Use My Own Proxy (From Credential)', value: 'own' },
           { name: 'Custom Proxy JSON', value: 'raw' },
         ],
         default: 'apiclay',
-        description: 'Extraction requires a proxy choice (ApiClay metered pool or your own proxy).',
+        description: 'Extraction routes traffic through a metered proxy pool or your own proxy saved in your credential.',
         displayOptions: { show: { operation: ['extractUrl', 'extractUrlMcp'] } },
       },
       {
-        displayName: 'ApiClay Proxy Pool',
+        displayName: 'Proxy Pool',
         name: 'apiclayProxyType',
         type: 'options',
         options: [
@@ -482,11 +589,12 @@ export class ApiClay implements INodeType {
         displayOptions: { show: { operation: ['extractUrl', 'extractUrlMcp'], proxySource: ['apiclay'] } },
       },
       {
-        displayName: 'Proxy Country (ISO-2)',
+        displayName: 'Proxy Country',
         name: 'apiclayProxyCountry',
         type: 'string',
         default: 'US',
         placeholder: 'US',
+        description: 'Two-letter ISO country code.',
         displayOptions: { show: { operation: ['extractUrl', 'extractUrlMcp'], proxySource: ['apiclay'] } },
       },
       {
@@ -494,7 +602,7 @@ export class ApiClay implements INodeType {
         name: 'apiclayProxyCapBytes',
         type: 'number',
         default: 2000000,
-        description: 'Maximum wire bytes billed for this extraction (failed calls are refunded).',
+        description: 'Maximum wire bytes billed for this extraction. Failed calls are refunded.',
         displayOptions: { show: { operation: ['extractUrl', 'extractUrlMcp'], proxySource: ['apiclay'] } },
       },
       {
@@ -502,6 +610,7 @@ export class ApiClay implements INodeType {
         name: 'extractProxyConfigJson',
         type: 'json',
         default: '{"apiclay":"residential","country":"US","cap_bytes":2000000}',
+        description: 'Custom proxy JSON (header X-Proxy-Config). If targeting your saved own-proxy host, omit the password here so it is filled from your credential.',
         displayOptions: { show: { operation: ['extractUrl', 'extractUrlMcp'], proxySource: ['raw'] } },
       },
       {
@@ -513,16 +622,18 @@ export class ApiClay implements INodeType {
         displayOptions: { show: { operation: ['extractUrl', 'extractUrlMcp'] } },
         options: [
           {
-            displayName: 'CSS Selector (X-ApiClay-Html-Selector)',
+            displayName: 'CSS Selector',
             name: 'htmlSelector',
             type: 'string',
             default: '',
+            description: 'Optional CSS selector to scope extraction (header X-ApiClay-Html-Selector).',
           },
           {
-            displayName: 'Wait Until (X-ApiClay-Wait-Until)',
+            displayName: 'Wait Until',
             name: 'waitUntil',
             type: 'options',
             default: '',
+            description: 'Optional browser wait condition when rendering JavaScript (header X-ApiClay-Wait-Until).',
             options: [
               { name: 'Default', value: '' },
               { name: 'load', value: 'load' },
@@ -537,27 +648,41 @@ export class ApiClay implements INodeType {
             name: 'extractSpec',
             type: 'json',
             default: '',
-            description: 'Optional X-ApiClay-Extract declarative schema object (REST extract only)',
+            description: 'Optional declarative schema object for structured extraction (header X-ApiClay-Extract, Extract URL only).',
           },
         ],
       },
 
-      // ── Client Apps (MCP) ────────────────────────────────────────────────
+      // -- Client Apps --
       {
-        displayName: 'Client App ID',
+        displayName: 'Client App',
         name: 'appId',
-        type: 'string',
+        type: 'options',
+        typeOptions: {
+          loadOptionsMethod: 'getClientApps',
+        },
+        required: true,
         default: '',
-        placeholder: 'app_1234abcd',
-        description: 'Public Client App ID (optional for List Client Apps; required for Add, Update, and Call as Client App)',
-        displayOptions: { show: { operation: ['listClientApps', 'addClientApp', 'updateClientApp', 'callAsClientApp'] } },
+        description: 'Select an existing Client App or switch to Expression mode to pass an app_* ID.',
+        displayOptions: { show: { operation: ['addClientApp', 'updateClientApp', 'callAsClientApp'] } },
+      },
+      {
+        displayName: 'Client App',
+        name: 'appIdFilter',
+        type: 'options',
+        typeOptions: {
+          loadOptionsMethod: 'getClientAppsOptional',
+        },
+        default: '',
+        description: 'Optional Client App to inspect in detail. Leave as All Client Apps to list all.',
+        displayOptions: { show: { operation: ['listClientApps'] } },
       },
       {
         displayName: 'Pagination Cursor',
         name: 'cursor',
         type: 'string',
         default: '',
-        description: 'next_cursor returned by a previous List Client Apps call',
+        description: 'Cursor returned by a previous List Client Apps call.',
         displayOptions: { show: { operation: ['listClientApps'] } },
       },
       {
@@ -567,7 +692,7 @@ export class ApiClay implements INodeType {
         required: true,
         default: '',
         placeholder: 'Storefront Web App',
-        description: 'Human-readable Client App name (1-80 characters)',
+        description: 'Human-readable Client App name.',
         displayOptions: { show: { operation: ['createClientApp'] } },
       },
       {
@@ -583,12 +708,12 @@ export class ApiClay implements INodeType {
         displayOptions: { show: { operation: ['createClientApp'] } },
       },
       {
-        displayName: 'Idempotency Request ID',
+        displayName: 'Idempotency Key',
         name: 'clientAppRequestId',
         type: 'string',
         default: '',
         placeholder: 'req_web_app_001',
-        description: 'Optional 8-64 character idempotency ID (auto-generated if omitted)',
+        description: 'Optional idempotency key (auto-generated if left blank).',
         displayOptions: { show: { operation: ['createClientApp'] } },
       },
       {
@@ -596,17 +721,17 @@ export class ApiClay implements INodeType {
         name: 'routesJson',
         type: 'json',
         default: '[{"vendor":"acme-data","method":"GET","path":"search"}]',
-        description: 'JSON array of {vendor, method, path} route objects to allow or add',
+        description: 'JSON array of {"vendor","method","path"} route objects to allow or add.',
         displayOptions: { show: { operation: ['createClientApp', 'addClientApp'] } },
       },
       {
-        displayName: 'Web Origins (One Per Line or JSON Array)',
+        displayName: 'Web Origins',
         name: 'webOrigins',
         type: 'string',
         typeOptions: { rows: 3 },
         default: '',
         placeholder: 'https://app.example.com',
-        description: 'Optional https:// origins for web apps (localhost works automatically)',
+        description: 'Optional https:// origins for web apps, one per line (localhost works automatically).',
         displayOptions: { show: { operation: ['createClientApp', 'addClientApp'] } },
       },
       {
@@ -622,14 +747,14 @@ export class ApiClay implements INodeType {
             name: 'paused',
             type: 'boolean',
             default: false,
-            description: 'Set true to stop all calls for this Client App, false to resume',
+            description: 'Turn on to pause all calls for this client app, or off to resume.',
           },
           {
             displayName: 'Localhost Calls Per Hour',
             name: 'localCallsPerHour',
             type: 'number',
             default: 300,
-            description: 'Web only. 0 disables localhost calls',
+            description: 'Web apps only. Set 0 to disable localhost calls.',
           },
           {
             displayName: 'Spend Alert Credits Per Day',
@@ -637,33 +762,37 @@ export class ApiClay implements INodeType {
             type: 'number',
             typeOptions: { minValue: 0 },
             default: 1,
-            description: 'Daily credit spend threshold for owner alert email (0 disables)',
+            description: 'Daily credit spend threshold for owner alert email (0 disables).',
           },
           {
             displayName: 'Remove Routes (JSON Array)',
             name: 'removeRoutesJson',
             type: 'json',
             default: '',
-            description: 'JSON array of {vendor, method, path} objects to remove',
+            description: 'JSON array of {"vendor","method","path"} objects to remove.',
           },
           {
             displayName: 'Remove Web Origins',
             name: 'removeWebOrigins',
             type: 'string',
+            typeOptions: { rows: 3 },
             default: '',
-            description: 'Newline or comma-separated https:// origins to remove',
+            description: 'Optional https:// origins to remove, one per line.',
           },
         ],
       },
 
-      // -- Monitors (/v1/monitors) --
+      // -- Monitors --
       {
-        displayName: 'Monitor ID',
+        displayName: 'Monitor',
         name: 'monitorId',
-        type: 'string',
+        type: 'options',
+        typeOptions: {
+          loadOptionsMethod: 'getMonitors',
+        },
         required: true,
         default: '',
-        placeholder: '676f1234567890abcdef1234',
+        description: 'Select an existing scheduled monitor or use Expression mode to pass a monitor ID.',
         displayOptions: {
           show: {
             operation: ['getMonitor', 'updateMonitor', 'deleteMonitor', 'runMonitor', 'getMonitorDeliveries'],
@@ -671,24 +800,49 @@ export class ApiClay implements INodeType {
         },
       },
       {
+        displayName: 'Active',
+        name: 'monitorActive',
+        type: 'options',
+        options: [
+          { name: 'Unchanged (Use Payload JSON)', value: '' },
+          { name: 'Active (Resume)', value: 'true' },
+          { name: 'Paused', value: 'false' },
+        ],
+        default: '',
+        description: 'Quickly pause or resume the monitor without supplying the full JSON payload.',
+        displayOptions: { show: { operation: ['updateMonitor'] } },
+      },
+      {
         displayName: 'Monitor Configuration (JSON)',
         name: 'monitorPayloadJson',
         type: 'json',
         required: true,
         default:
-          '{"name":"Pricing Watcher","target":{"vendor":"acme-data","path":"pricing","method":"GET"},"schedule":{"interval_seconds":3600},"diff":{"mode":"sha256"},"webhook":{"url":"https://hooks.example.com/apiclay","secret":"change-me-strong-secret"},"active":true}',
-        description: 'Monitor payload matching POST /v1/monitors and PUT /v1/monitors/<id>. Omit webhook.secret on update to keep existing secret.',
-        displayOptions: { show: { operation: ['createMonitor', 'updateMonitor'] } },
+          '{"name":"Pricing Watcher","target":{"vendor":"acme-data","path":"pricing","method":"GET"},"schedule":{"interval_seconds":3600},"diff":{"mode":"sha256"},"webhook":{"url":"YOUR_WEBHOOK_ADDRESS"},"active":true}',
+        description: 'Monitor settings JSON. If webhook.url is set without webhook.secret, a strong 32-byte signing secret is generated automatically (you can set your own in the ApiClay dashboard).',
+        displayOptions: { show: { operation: ['createMonitor'] } },
+      },
+      {
+        displayName: 'Monitor Configuration (JSON)',
+        name: 'monitorUpdatePayloadJson',
+        type: 'json',
+        required: false,
+        default: '',
+        description: 'Optional full monitor replacement JSON (omit webhook.secret to keep existing secret). Leave blank when only changing Active above.',
+        displayOptions: { show: { operation: ['updateMonitor'] } },
       },
 
-      // -- Websets (/v1/websets) --
+      // -- Websets --
       {
-        displayName: 'Webset ID',
+        displayName: 'Webset',
         name: 'websetId',
-        type: 'string',
+        type: 'options',
+        typeOptions: {
+          loadOptionsMethod: 'getWebsets',
+        },
         required: true,
         default: '',
-        placeholder: '676f1234567890abcdef5678',
+        description: 'Select an existing webset or use Expression mode to pass a webset ID.',
         displayOptions: {
           show: { operation: ['getWebset', 'getWebsetRows', 'exportWebset', 'controlWebset'] },
         },
@@ -700,7 +854,7 @@ export class ApiClay implements INodeType {
         required: true,
         default:
           '{"name":"Lead Enrichment","kind":"route","rows":[{"domain":"example.com"}],"target":{"vendor":"acme-data","path":"enrich","method":"GET"},"mapping":[{"column":"domain","target":"query","name":"domain"}],"concurrency":8,"max_cost_credits":2.0}',
-        description: 'Webset job payload (up to 10,000 rows, kind "route" or "extract")',
+        description: 'Up to 10,000 rows. For kind "route", mapping targets are query, body, header, or path. For kind "extract", each row needs "url" and extract options look like {"output_mode":"markdown","render_mode":"auto","proxy":{"visibility":"apiclay","type":"residential","country":"US"}} (output_mode: markdown, text, json, links, semantic_tree, xhr_json). Finished jobs have status "done" and nested counts.total.',
         displayOptions: { show: { operation: ['createWebset'] } },
       },
       {
@@ -742,14 +896,70 @@ export class ApiClay implements INodeType {
         default: 'pause',
         displayOptions: { show: { operation: ['controlWebset'] } },
       },
+      {
+        displayName: 'Max Cost Credits (Optional)',
+        name: 'websetMaxCostCredits',
+        type: 'string',
+        default: '',
+        placeholder: '5.0',
+        description: 'Optional new credit spend cap when resuming a paused or cost-capped webset. Leave blank to keep the current cap.',
+        displayOptions: { show: { operation: ['controlWebset'], websetControlAction: ['resume'] } },
+      },
 
-      // -- Account Status (/v1/account/status) --
+      // -- Async Runs --
+      {
+        displayName: 'Async Run ID',
+        name: 'asyncRunId',
+        type: 'string',
+        required: true,
+        default: '',
+        placeholder: '66f1a2b3c4d5e6f708192a3b',
+        description: 'Run ID returned when calling a route with Run Asynchronously enabled.',
+        displayOptions: { show: { operation: ['getAsyncRun', 'cancelAsyncRun', 'approveAsyncRun'] } },
+      },
+      {
+        displayName: 'Cancel Only If Approving',
+        name: 'asyncCancelOnlyApproving',
+        type: 'boolean',
+        default: false,
+        description: 'When enabled, cancels the run only if it is currently in the approving state.',
+        displayOptions: { show: { operation: ['cancelAsyncRun'] } },
+      },
+      {
+        displayName: 'Approval Inputs (JSON)',
+        name: 'asyncApproveInputsJson',
+        type: 'json',
+        default: '',
+        description: 'Optional JSON object of approval inputs required for Stage 2 execution.',
+        displayOptions: { show: { operation: ['approveAsyncRun'] } },
+      },
+
+      // -- Account Status --
       {
         displayName: 'IANA Time Zone',
         name: 'accountTz',
         type: 'string',
         default: 'UTC',
         placeholder: 'America/New_York',
+        description: 'Time zone used for daily spend buckets (returned as "timezone" in the response).',
+        displayOptions: { show: { operation: ['getAccountStatus'] } },
+      },
+      {
+        displayName: 'Number of Days',
+        name: 'accountDays',
+        type: 'number',
+        typeOptions: { minValue: 1, maxValue: 7 },
+        default: 7,
+        description: 'How many days of daily spend to return, from 1 to 7.',
+        displayOptions: { show: { operation: ['getAccountStatus'] } },
+      },
+      {
+        displayName: 'Start Date',
+        name: 'accountStartDate',
+        type: 'string',
+        default: '',
+        placeholder: '2026-12-01',
+        description: 'Optional first day (YYYY-MM-DD). Leave blank for the most recent days.',
         displayOptions: { show: { operation: ['getAccountStatus'] } },
       },
       {
@@ -757,24 +967,29 @@ export class ApiClay implements INodeType {
         name: 'includeAnalytics',
         type: 'boolean',
         default: false,
+        description: 'Also return per-API daily calls, spend, and hourly totals for these days.',
         displayOptions: { show: { operation: ['getAccountStatus'] } },
       },
 
-      // -- Automations (/v1/automations) --
+      // -- Automations --
       {
         displayName: 'Automation Payload (JSON)',
         name: 'automationPayloadJson',
         type: 'json',
         required: true,
-        default: '{}',
-        description: 'Automation definition JSON sent to POST /v1/automations',
+        default: '{"name":"Daily Sync","upstream_url":"https://api.example.com/data"}',
+        description: 'Requires at least "name" and "upstream_url". Saved automations do not run by themselves; configure triggers at https://apiclay.com/dashboard/automations.',
         displayOptions: { show: { operation: ['createAutomation'] } },
       },
       {
-        displayName: 'Automation ID (Optional Filter)',
+        displayName: 'Automation',
         name: 'automationIdFilter',
-        type: 'string',
+        type: 'options',
+        typeOptions: {
+          loadOptionsMethod: 'getAutomations',
+        },
         default: '',
+        description: 'Optional automation to filter runs by.',
         displayOptions: { show: { operation: ['listAutomationRuns'] } },
       },
       {
@@ -785,7 +1000,7 @@ export class ApiClay implements INodeType {
         displayOptions: { show: { operation: ['listAutomationRuns'] } },
       },
 
-      // -- Import Spec & Create API Listing (/v1/import, /v1/apis) --
+      // -- Import Spec & Create API Listing --
       {
         displayName: 'Spec Content',
         name: 'importContent',
@@ -794,7 +1009,7 @@ export class ApiClay implements INodeType {
         required: true,
         default: '',
         placeholder: 'curl https://api.example.com/v1/items?q=demo',
-        description: 'Pasted cURL, OpenAPI/Swagger, Postman collection, HAR, or Chrome Recorder text (up to 2 MB)',
+        description: 'Pasted cURL, OpenAPI/Swagger, Postman collection, HAR, or Chrome Recorder text (up to 2 MB).',
         displayOptions: { show: { operation: ['importSpec'] } },
       },
       {
@@ -819,10 +1034,140 @@ export class ApiClay implements INodeType {
         required: true,
         default:
           '{"name":"My Custom API","short_title":"Structured product data API","version":"1.0","about":"Provides structured product pricing data.","category":"Data","tags":["data"],"pay_as_you_go_price":0.001,"status":"private","is_active":true,"datasource_type":"custom_http_api","custom_http_routes":[]}',
-        description: 'Listing JSON sent to POST /v1/apis. Must include status ("public" or "private") and boolean is_active (true=Publish, false=Draft).',
+        description: 'Must include name, short_title, version, about, category, tags, pay_as_you_go_price, datasource_type (e.g. "custom_http_api"), status ("public" or "private"), and boolean is_active (true=Publish, false=Draft).',
         displayOptions: { show: { operation: ['createApi'] } },
       },
     ],
+  };
+
+  methods = {
+    loadOptions: {
+      async getMonitors(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+        const credentials = await this.getCredentials('apiClayApi');
+        const apiKey = String(credentials.apiKey || '');
+        const baseUrl = String(credentials.baseUrl || core.DEFAULT_BASE_URL);
+        const res = await core.executeApiClayRequest(core.buildMonitorListRequest({ baseUrl, apiKey }));
+        const monitors = Array.isArray(res.data && res.data.monitors) ? res.data.monitors : [];
+        return monitors.map((m: Record<string, unknown>) => ({
+          name: m.name ? `${String(m.name)} (${String(m.monitor_id || '')})` : String(m.monitor_id || ''),
+          value: String(m.monitor_id || ''),
+        }));
+      },
+
+      async getWebsets(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+        const credentials = await this.getCredentials('apiClayApi');
+        const apiKey = String(credentials.apiKey || '');
+        const baseUrl = String(credentials.baseUrl || core.DEFAULT_BASE_URL);
+        const res = await core.executeApiClayRequest(core.buildWebsetListRequest({ baseUrl, apiKey }));
+        const websets = Array.isArray(res.data && res.data.websets) ? res.data.websets : [];
+        return websets.map((w: Record<string, unknown>) => ({
+          name: w.name ? `${String(w.name)} (${String(w.webset_id || '')})` : String(w.webset_id || ''),
+          value: String(w.webset_id || ''),
+        }));
+      },
+
+      async getAutomations(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+        const credentials = await this.getCredentials('apiClayApi');
+        const apiKey = String(credentials.apiKey || '');
+        const baseUrl = String(credentials.baseUrl || core.DEFAULT_BASE_URL);
+        const res = await core.executeApiClayRequest(core.buildAutomationsListRequest({ baseUrl, apiKey }));
+        const automations = Array.isArray(res.data && res.data.automations) ? res.data.automations : [];
+        return [
+          { name: 'All Automations', value: '' },
+          ...automations.map((a: Record<string, unknown>) => ({
+            name: a.name ? `${String(a.name)} (${String(a.automation_id || '')})` : String(a.automation_id || ''),
+            value: String(a.automation_id || ''),
+          })),
+        ];
+      },
+
+      async getClientApps(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+        const credentials = await this.getCredentials('apiClayApi');
+        const apiKey = String(credentials.apiKey || '');
+        const baseUrl = String(credentials.baseUrl || core.DEFAULT_BASE_URL);
+        const options: INodePropertyOptions[] = [];
+        const seenCursors = new Set<string>();
+        let cursor = '';
+        for (let page = 0; page < 5; page++) {
+          if (cursor) seenCursors.add(cursor);
+          const req = core.buildMcpRequest({
+            baseUrl,
+            apiKey,
+            toolName: 'apiclay_client_apps_list',
+            argumentsObj: cursor ? { cursor } : {},
+            id: page + 1,
+          });
+          const res = await core.executeApiClayRequest(req);
+          const data = core.unwrapMcpResult(res.data) as Record<string, unknown>;
+          const apps = Array.isArray(data && data.apps) ? (data.apps as Array<Record<string, unknown>>) : [];
+          for (const a of apps) {
+            const id = String(a.app_id || '');
+            const label = a.name ? `${String(a.name)} (${String(a.platform || id)})` : id;
+            options.push({ name: label, value: id });
+          }
+          const next = data && typeof data.next_cursor === 'string' ? data.next_cursor.trim() : '';
+          if (!next || seenCursors.has(next)) break;
+          cursor = next;
+        }
+        return options;
+      },
+
+      async getClientAppsOptional(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+        const credentials = await this.getCredentials('apiClayApi');
+        const apiKey = String(credentials.apiKey || '');
+        const baseUrl = String(credentials.baseUrl || core.DEFAULT_BASE_URL);
+        const options: INodePropertyOptions[] = [{ name: 'All Client Apps', value: '' }];
+        const seenCursors = new Set<string>();
+        let cursor = '';
+        for (let page = 0; page < 5; page++) {
+          if (cursor) seenCursors.add(cursor);
+          const req = core.buildMcpRequest({
+            baseUrl,
+            apiKey,
+            toolName: 'apiclay_client_apps_list',
+            argumentsObj: cursor ? { cursor } : {},
+            id: page + 1,
+          });
+          const res = await core.executeApiClayRequest(req);
+          const data = core.unwrapMcpResult(res.data) as Record<string, unknown>;
+          const apps = Array.isArray(data && data.apps) ? (data.apps as Array<Record<string, unknown>>) : [];
+          for (const a of apps) {
+            const id = String(a.app_id || '');
+            const label = a.name ? `${String(a.name)} (${String(a.platform || id)})` : id;
+            options.push({ name: label, value: id });
+          }
+          const next = data && typeof data.next_cursor === 'string' ? data.next_cursor.trim() : '';
+          if (!next || seenCursors.has(next)) break;
+          cursor = next;
+        }
+        return options;
+      },
+
+      async getVendorRoutes(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+        const vendor = String(this.getCurrentNodeParameter('vendor') || '').trim();
+        if (!vendor) return [];
+        const credentials = await this.getCredentials('apiClayApi');
+        const apiKey = String(credentials.apiKey || '');
+        const baseUrl = String(credentials.baseUrl || core.DEFAULT_BASE_URL);
+        const req = core.buildMcpRequest({
+          baseUrl,
+          apiKey,
+          toolName: 'apiclay_describe_api',
+          argumentsObj: { vendor },
+          id: 1,
+        });
+        const res = await core.executeApiClayRequest(req);
+        const data = core.unwrapMcpResult(res.data) as Record<string, unknown>;
+        const routes = Array.isArray(data && data.routes) ? (data.routes as Array<Record<string, unknown>>) : [];
+        return routes.map((r) => {
+          const rawPath = String(r.path || '').replace(/^\/+/, '');
+          return {
+            name: `${String(r.method || 'GET')} ${rawPath}`,
+            value: rawPath,
+          };
+        });
+      },
+    },
   };
 
   async execute(this: IExecuteFunctions): Promise<INodeExecutionData[][]> {
@@ -867,23 +1212,64 @@ export class ApiClay implements INodeType {
         } else if (operation === 'callRoute') {
           const method = this.getNodeParameter('method', i, 'GET') as string;
           const callOptions = this.getNodeParameter('callOptions', i, {}) as IDataObject;
+          const queryFromUi = core.parsePairs(this.getNodeParameter('queryParametersUi', i, {}), 'Query Parameters') || {};
+          const queryFromJson = core.parsePairs(this.getNodeParameter('queryParams', i, ''), 'Query Parameters (JSON Override)') || {};
+          const mergedQuery = { ...queryFromJson, ...queryFromUi };
+          const headersFromUi = core.parsePairs(callOptions.headersUi, 'Custom Headers') || {};
+          const headersFromJson = core.parsePairs(callOptions.headers, 'Custom Headers (JSON Override)') || {};
+          const mergedHeaders = { ...headersFromJson, ...headersFromUi };
           const req = core.buildGatewayRequest({
             baseUrl,
             apiKey,
+            credentials,
             vendor: this.getNodeParameter('vendor', i) as string,
             path: this.getNodeParameter('path', i) as string,
             method,
-            query: this.getNodeParameter('queryParams', i, '{}'),
-            body: method !== 'GET' ? this.getNodeParameter('body', i, '{}') : undefined,
-            headers: callOptions.headers,
+            query: Object.keys(mergedQuery).length ? mergedQuery : undefined,
+            body: this.getNodeParameter('body', i, ''),
+            headers: Object.keys(mergedHeaders).length ? mergedHeaders : undefined,
             htmlMode: callOptions.htmlMode as string,
             renderMode: callOptions.renderMode as string,
             htmlSelector: callOptions.htmlSelector as string,
+            useOwnProxy: callOptions.useOwnProxy === true,
             proxyConfig: callOptions.proxyConfig,
             requestId: callOptions.requestId as string,
             asyncMode: callOptions.asyncMode === true,
           });
           const res = await core.executeApiClayRequest(req);
+          if (res.isBinary) {
+            const fileName = binaryFileNameFromContentType(res.contentType);
+            if (res.binaryBuffer) {
+              const binaryData = await this.helpers.prepareBinaryData(res.binaryBuffer, fileName, res.contentType);
+              returnData.push({
+                json: {
+                  status: res.status,
+                  contentType: res.contentType,
+                  headers: res.headers,
+                  isBinary: true,
+                  fileName,
+                  byteLength: res.binaryBuffer.length,
+                },
+                binary: { data: binaryData },
+                pairedItem: { item: i },
+              });
+              continue;
+            }
+            returnData.push({
+              json: {
+                status: res.status,
+                contentType: res.contentType,
+                headers: res.headers,
+                isBinary: true,
+                binaryTruncated: true,
+                fileName,
+                byteLength: res.byteLength,
+                message: `Binary response exceeded the ${Math.round(core.MAX_BINARY_BYTES / (1024 * 1024))} MiB safety limit and was not loaded into memory.`,
+              },
+              pairedItem: { item: i },
+            });
+            continue;
+          }
           output = {
             status: res.status,
             contentType: res.contentType,
@@ -894,8 +1280,10 @@ export class ApiClay implements INodeType {
           const extractMode = this.getNodeParameter('extractMode', i, 'single') as string;
           const proxySource = this.getNodeParameter('proxySource', i, 'apiclay') as string;
           const extractOptions = this.getNodeParameter('extractOptions', i, {}) as IDataObject;
-          const proxyConfig =
-            proxySource === 'apiclay'
+          const useOwnProxy = proxySource === 'own';
+          const proxyConfig = useOwnProxy
+            ? undefined
+            : proxySource === 'apiclay'
               ? {
                   apiclay: this.getNodeParameter('apiclayProxyType', i, 'residential') as string,
                   country: this.getNodeParameter('apiclayProxyCountry', i, 'US') as string,
@@ -906,6 +1294,7 @@ export class ApiClay implements INodeType {
           const req = core.buildExtractRequest({
             baseUrl,
             apiKey,
+            credentials,
             mode: extractMode,
             url: extractMode === 'single' ? (this.getNodeParameter('targetUrl', i) as string) : undefined,
             urls: extractMode === 'batch' ? (this.getNodeParameter('targetUrls', i) as string) : undefined,
@@ -914,6 +1303,7 @@ export class ApiClay implements INodeType {
             waitUntil: extractOptions.waitUntil as string,
             htmlSelector: extractOptions.htmlSelector as string,
             extractSpec: extractOptions.extractSpec,
+            useOwnProxy,
             proxyConfig,
           });
           const res = await core.executeApiClayRequest(req);
@@ -937,12 +1327,17 @@ export class ApiClay implements INodeType {
             args.urls = this.getNodeParameter('targetUrls', i) as string;
           }
           if (extractOptions.htmlSelector) args.selector = extractOptions.htmlSelector;
-          if (proxySource === 'apiclay') {
+          if (proxySource === 'own') {
+            const ownProxy = core.ownProxyFromConnection(credentials);
+            args.hostname = ownProxy.hostname;
+            args.username = ownProxy.username;
+            args.password = ownProxy.password;
+          } else if (proxySource === 'apiclay') {
             args.proxy_type = this.getNodeParameter('apiclayProxyType', i, 'residential') as string;
             args.country = this.getNodeParameter('apiclayProxyCountry', i, 'US') as string;
             args.cap_bytes = this.getNodeParameter('apiclayProxyCapBytes', i, 2000000) as number;
           } else {
-            const rawProxy = core.normalizeProxyConfig(this.getNodeParameter('extractProxyConfigJson', i));
+            const rawProxy = core.normalizeProxyConfig(this.getNodeParameter('extractProxyConfigJson', i), credentials);
             if (rawProxy && rawProxy.apiclay) {
               args.proxy_type = rawProxy.apiclay;
               if (rawProxy.country) args.country = rawProxy.country;
@@ -968,13 +1363,13 @@ export class ApiClay implements INodeType {
             apiKey,
             toolName: 'apiclay_client_apps_list',
             argumentsObj: {
-              app_id: this.getNodeParameter('appId', i, '') as string,
+              app_id: this.getNodeParameter('appIdFilter', i, '') as string,
               cursor: this.getNodeParameter('cursor', i, '') as string,
             },
             id: i + 1,
           });
           const res = await core.executeApiClayRequest(req);
-          output = core.unwrapMcpResult(res.data) as IDataObject;
+          output = core.withIsoDates(core.unwrapMcpResult(res.data)) as IDataObject;
         } else if (operation === 'createClientApp') {
           const req = core.buildMcpRequest({
             baseUrl,
@@ -990,7 +1385,7 @@ export class ApiClay implements INodeType {
             id: i + 1,
           });
           const res = await core.executeApiClayRequest(req);
-          output = core.unwrapMcpResult(res.data) as IDataObject;
+          output = core.withIsoDates(core.unwrapMcpResult(res.data)) as IDataObject;
         } else if (operation === 'addClientApp') {
           const req = core.buildMcpRequest({
             baseUrl,
@@ -1004,7 +1399,7 @@ export class ApiClay implements INodeType {
             id: i + 1,
           });
           const res = await core.executeApiClayRequest(req);
-          output = core.unwrapMcpResult(res.data) as IDataObject;
+          output = core.withIsoDates(core.unwrapMcpResult(res.data)) as IDataObject;
         } else if (operation === 'updateClientApp') {
           const opts = this.getNodeParameter('clientAppUpdateOptions', i, {}) as IDataObject;
           const args: Record<string, unknown> = {
@@ -1025,9 +1420,12 @@ export class ApiClay implements INodeType {
             id: i + 1,
           });
           const res = await core.executeApiClayRequest(req);
-          output = core.unwrapMcpResult(res.data) as IDataObject;
+          output = core.withIsoDates(core.unwrapMcpResult(res.data)) as IDataObject;
         } else if (operation === 'callAsClientApp') {
           const method = this.getNodeParameter('method', i, 'GET') as string;
+          const queryFromUi = core.parsePairs(this.getNodeParameter('queryParametersUi', i, {}), 'Query Parameters') || {};
+          const queryFromJson = core.parsePairs(this.getNodeParameter('queryParams', i, ''), 'Query Parameters (JSON Override)') || {};
+          const mergedQuery = { ...queryFromJson, ...queryFromUi };
           const req = core.buildMcpRequest({
             baseUrl,
             apiKey,
@@ -1037,8 +1435,8 @@ export class ApiClay implements INodeType {
               vendor: this.getNodeParameter('vendor', i) as string,
               path: this.getNodeParameter('path', i) as string,
               method,
-              query: this.getNodeParameter('queryParams', i, '{}'),
-              body: method !== 'GET' ? this.getNodeParameter('body', i, '{}') : undefined,
+              query: Object.keys(mergedQuery).length ? mergedQuery : undefined,
+              body: this.getNodeParameter('body', i, ''),
             },
             id: i + 1,
           });
@@ -1046,12 +1444,12 @@ export class ApiClay implements INodeType {
           output = core.unwrapMcpResult(res.data) as IDataObject;
         } else if (operation === 'listMonitors') {
           const res = await core.executeApiClayRequest(core.buildMonitorListRequest({ baseUrl, apiKey }));
-          output = res.data as IDataObject;
+          output = core.withIsoDates(res.data) as IDataObject;
         } else if (operation === 'getMonitor') {
           const res = await core.executeApiClayRequest(
             core.buildMonitorGetRequest({ baseUrl, apiKey, monitorId: this.getNodeParameter('monitorId', i) as string }),
           );
-          output = res.data as IDataObject;
+          output = core.withIsoDates(res.data) as IDataObject;
         } else if (operation === 'createMonitor') {
           const res = await core.executeApiClayRequest(
             core.buildMonitorCreateRequest({
@@ -1060,17 +1458,33 @@ export class ApiClay implements INodeType {
               monitor: this.getNodeParameter('monitorPayloadJson', i),
             }),
           );
-          output = res.data as IDataObject;
+          output = core.withIsoDates(res.data) as IDataObject;
         } else if (operation === 'updateMonitor') {
+          const monitorId = this.getNodeParameter('monitorId', i) as string;
+          const activeChoice = String(this.getNodeParameter('monitorActive', i, '') || '');
+          const rawJson = this.getNodeParameter('monitorUpdatePayloadJson', i, '');
+          const parsedJson = core.parseJsonObjectInput(rawJson, 'Monitor Configuration (JSON)');
+          if (!parsedJson && !activeChoice) {
+            throw new NodeOperationError(
+              this.getNode(),
+              'Choose Active or Paused, or provide Monitor Configuration (JSON).',
+              { itemIndex: i },
+            );
+          }
+          let payload: Record<string, unknown>;
+          if (!parsedJson) {
+            const current = await core.executeApiClayRequest(
+              core.buildMonitorGetRequest({ baseUrl, apiKey, monitorId }),
+            );
+            const existing = (current.data && current.data.monitor) || current.data;
+            payload = core.buildMonitorPauseUpdatePayload(existing, activeChoice === 'true');
+          } else {
+            payload = activeChoice ? { ...parsedJson, active: activeChoice === 'true' } : parsedJson;
+          }
           const res = await core.executeApiClayRequest(
-            core.buildMonitorUpdateRequest({
-              baseUrl,
-              apiKey,
-              monitorId: this.getNodeParameter('monitorId', i) as string,
-              monitor: this.getNodeParameter('monitorPayloadJson', i),
-            }),
+            core.buildMonitorUpdateRequest({ baseUrl, apiKey, monitorId, monitor: payload }),
           );
-          output = res.data as IDataObject;
+          output = core.withIsoDates(res.data) as IDataObject;
         } else if (operation === 'deleteMonitor') {
           const res = await core.executeApiClayRequest(
             core.buildMonitorDeleteRequest({
@@ -1079,7 +1493,7 @@ export class ApiClay implements INodeType {
               monitorId: this.getNodeParameter('monitorId', i) as string,
             }),
           );
-          output = (res.data || { deleted: true }) as IDataObject;
+          output = core.withIsoDates(res.data || { deleted: true }) as IDataObject;
         } else if (operation === 'runMonitor') {
           const res = await core.executeApiClayRequest(
             core.buildMonitorRunRequest({
@@ -1088,7 +1502,7 @@ export class ApiClay implements INodeType {
               monitorId: this.getNodeParameter('monitorId', i) as string,
             }),
           );
-          output = res.data as IDataObject;
+          output = core.withIsoDates(res.data) as IDataObject;
         } else if (operation === 'getMonitorDeliveries') {
           const res = await core.executeApiClayRequest(
             core.buildMonitorDeliveriesRequest({
@@ -1097,10 +1511,10 @@ export class ApiClay implements INodeType {
               monitorId: this.getNodeParameter('monitorId', i) as string,
             }),
           );
-          output = res.data as IDataObject;
+          output = core.withIsoDates(res.data) as IDataObject;
         } else if (operation === 'listWebsets') {
           const res = await core.executeApiClayRequest(core.buildWebsetListRequest({ baseUrl, apiKey }));
-          output = res.data as IDataObject;
+          output = core.withIsoDates(res.data) as IDataObject;
         } else if (operation === 'createWebset') {
           const res = await core.executeApiClayRequest(
             core.buildWebsetCreateRequest({
@@ -1109,7 +1523,7 @@ export class ApiClay implements INodeType {
               webset: this.getNodeParameter('websetPayloadJson', i),
             }),
           );
-          output = res.data as IDataObject;
+          output = core.withIsoDates(res.data) as IDataObject;
         } else if (operation === 'getWebset') {
           const res = await core.executeApiClayRequest(
             core.buildWebsetGetRequest({
@@ -1118,7 +1532,7 @@ export class ApiClay implements INodeType {
               websetId: this.getNodeParameter('websetId', i) as string,
             }),
           );
-          output = res.data as IDataObject;
+          output = core.withIsoDates(res.data) as IDataObject;
         } else if (operation === 'getWebsetRows') {
           const res = await core.executeApiClayRequest(
             core.buildWebsetRowsRequest({
@@ -1129,7 +1543,7 @@ export class ApiClay implements INodeType {
               limit: this.getNodeParameter('websetLimit', i, 50) as number,
             }),
           );
-          output = res.data as IDataObject;
+          output = core.withIsoDates(res.data) as IDataObject;
         } else if (operation === 'exportWebset') {
           const res = await core.executeApiClayRequest(
             core.buildWebsetExportRequest({
@@ -1139,32 +1553,65 @@ export class ApiClay implements INodeType {
               format: this.getNodeParameter('websetExportFormat', i, 'jsonl') as string,
             }),
           );
-          output = res.data as IDataObject;
+          output = core.withIsoDates(res.data) as IDataObject;
         } else if (operation === 'controlWebset') {
           const action = this.getNodeParameter('websetControlAction', i, 'pause') as string;
           const websetId = this.getNodeParameter('websetId', i) as string;
+          const maxCostCredits =
+            action === 'resume' ? (this.getNodeParameter('websetMaxCostCredits', i, '') as string) : undefined;
           const req =
             action === 'delete'
               ? core.buildWebsetDeleteRequest({ baseUrl, apiKey, websetId })
-              : core.buildWebsetActionRequest({ baseUrl, apiKey, websetId, action });
+              : core.buildWebsetActionRequest({ baseUrl, apiKey, websetId, action, maxCostCredits });
           const res = await core.executeApiClayRequest(req);
-          output = (res.data || { ok: true, action, webset_id: websetId }) as IDataObject;
+          output = core.withIsoDates(res.data || { ok: true, action, webset_id: websetId }) as IDataObject;
+        } else if (operation === 'getAsyncRun') {
+          const res = await core.executeApiClayRequest(
+            core.buildAsyncRunGetRequest({
+              baseUrl,
+              apiKey,
+              runId: this.getNodeParameter('asyncRunId', i) as string,
+            }),
+          );
+          output = core.withIsoDates(res.data) as IDataObject;
+        } else if (operation === 'cancelAsyncRun') {
+          const res = await core.executeApiClayRequest(
+            core.buildAsyncRunCancelRequest({
+              baseUrl,
+              apiKey,
+              runId: this.getNodeParameter('asyncRunId', i) as string,
+              onlyApproving: this.getNodeParameter('asyncCancelOnlyApproving', i, false) as boolean,
+            }),
+          );
+          output = core.withIsoDates(res.data) as IDataObject;
+        } else if (operation === 'approveAsyncRun') {
+          const res = await core.executeApiClayRequest(
+            core.buildAsyncRunApproveRequest({
+              baseUrl,
+              apiKey,
+              runId: this.getNodeParameter('asyncRunId', i) as string,
+              inputs: this.getNodeParameter('asyncApproveInputsJson', i, ''),
+            }),
+          );
+          output = core.withIsoDates(res.data) as IDataObject;
         } else if (operation === 'getAccountStatus') {
           const res = await core.executeApiClayRequest(
             core.buildAccountStatusRequest({
               baseUrl,
               apiKey,
               tz: this.getNodeParameter('accountTz', i, 'UTC') as string,
+              days: this.getNodeParameter('accountDays', i, 7) as number,
+              startDate: this.getNodeParameter('accountStartDate', i, '') as string,
               includeAnalytics: this.getNodeParameter('includeAnalytics', i, false) as boolean,
             }),
           );
-          output = res.data as IDataObject;
+          output = core.withIsoDates(res.data) as IDataObject;
         } else if (operation === 'getPricingCatalog') {
           const res = await core.executeApiClayRequest(core.buildPricingCatalogRequest({ baseUrl, apiKey }));
           output = res.data as IDataObject;
         } else if (operation === 'listAutomations') {
           const res = await core.executeApiClayRequest(core.buildAutomationsListRequest({ baseUrl, apiKey }));
-          output = res.data as IDataObject;
+          output = core.withIsoDates(res.data) as IDataObject;
         } else if (operation === 'createAutomation') {
           const res = await core.executeApiClayRequest(
             core.buildAutomationCreateRequest({
@@ -1173,7 +1620,7 @@ export class ApiClay implements INodeType {
               automation: this.getNodeParameter('automationPayloadJson', i),
             }),
           );
-          output = res.data as IDataObject;
+          output = core.withIsoDates(res.data) as IDataObject;
         } else if (operation === 'listAutomationRuns') {
           const res = await core.executeApiClayRequest(
             core.buildAutomationRunsRequest({
@@ -1183,7 +1630,7 @@ export class ApiClay implements INodeType {
               limit: this.getNodeParameter('automationRunsLimit', i, 50) as number,
             }),
           );
-          output = res.data as IDataObject;
+          output = core.withIsoDates(res.data) as IDataObject;
         } else if (operation === 'importSpec') {
           const res = await core.executeApiClayRequest(
             core.buildImportSpecRequest({
@@ -1195,14 +1642,16 @@ export class ApiClay implements INodeType {
           );
           output = res.data as IDataObject;
         } else if (operation === 'createApi') {
+          const rawPayload = this.getNodeParameter('apiCreatePayloadJson', i);
+          const validatedPayload = core.validateApiCreatePayload(rawPayload);
           const res = await core.executeApiClayRequest(
             core.buildCreateApiRequest({
               baseUrl,
               apiKey,
-              apiPayload: this.getNodeParameter('apiCreatePayloadJson', i),
+              apiPayload: validatedPayload,
             }),
           );
-          output = res.data as IDataObject;
+          output = core.withIsoDates(core.buildCreateApiResponse(validatedPayload, res.data)) as IDataObject;
         } else {
           throw new NodeOperationError(this.getNode(), `Unsupported operation: ${operation}`, { itemIndex: i });
         }
