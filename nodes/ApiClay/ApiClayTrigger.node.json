@@ -1,0 +1,29 @@
+{
+  "node": "n8n-nodes-apiclay.apiClayTrigger",
+  "nodeVersion": "1.0",
+  "codexVersion": "1.0",
+  "categories": [
+    "Development",
+    "Utility"
+  ],
+  "resources": {
+    "credentialDocumentation": [
+      {
+        "url": "https://apiclay.com/dashboard/monitors"
+      }
+    ],
+    "primaryDocumentation": [
+      {
+        "url": "https://apiclay.com/llms.txt"
+      }
+    ]
+  },
+  "alias": [
+    "webhook",
+    "monitor",
+    "diff",
+    "alert",
+    "hmac",
+    "change detection"
+  ]
+}

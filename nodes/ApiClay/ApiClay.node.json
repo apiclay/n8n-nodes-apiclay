@@ -1,0 +1,40 @@
+{
+  "node": "n8n-nodes-apiclay.apiClay",
+  "nodeVersion": "1.0",
+  "codexVersion": "1.0",
+  "categories": [
+    "Development",
+    "AI",
+    "Data & Storage"
+  ],
+  "subcategories": {
+    "AI": [
+      "Tools"
+    ]
+  },
+  "resources": {
+    "credentialDocumentation": [
+      {
+        "url": "https://apiclay.com/dashboard/keys"
+      }
+    ],
+    "primaryDocumentation": [
+      {
+        "url": "https://apiclay.com/llms.txt"
+      }
+    ]
+  },
+  "alias": [
+    "api",
+    "rest api",
+    "mcp",
+    "scrape",
+    "web scraping",
+    "extract",
+    "html to markdown",
+    "markdown",
+    "client apps",
+    "ai agent tool",
+    "gateway"
+  ]
+}
