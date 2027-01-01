@@ -1,12 +1,12 @@
 # ApiClay for n8n (n8n-nodes-apiclay): API Gateway, Web Scraping and AI Agent Tool
 
-Connect n8n workflows and AI Agents to 1,500+ APIs, scrape web pages to Markdown or JSON, run bulk Websets, and trigger on auto-managed signed webhooks.
+Connect n8n workflows and AI Agents to APIs, scrape web pages to Markdown or JSON, run bulk Websets, and trigger on auto-managed signed webhooks.
 
 ## Why Use ApiClay with n8n
 
 Most n8n workflows that pull external data require separate credentials, fragile HTTP Request nodes, custom pagination, and self-managed proxies or headless browsers. With `n8n-nodes-apiclay`, you configure a single `apiclay_*` key and run marketplace APIs, web extraction jobs, Scheduled Monitors, bulk Websets, Automations, and API spec imports through one consistent node.
 
-- **One API key, 1,500+ APIs**: Discover and call third-party REST APIs, database APIs, and multi-source aggregators through `/v1/api/<vendor>/<path>` and `/v1/mcp`.
+- **One API key, many APIs**: Discover and call third-party REST APIs, database APIs, and multi-source aggregators through `/v1/api/<vendor>/<path>` and `/v1/mcp`.
 - **Automatic refunds on failed calls**: ApiClay uses vendor free trials first, then active plans, then pay-as-you-go credits, and refunds failed calls automatically.
 - **Built-in browser rendering, HTML parsing, and binary files**: Convert dynamic web pages into Markdown, Page JSON, DOM JSON, semantic trees, links, screenshots (PNG), or PDFs without maintaining Playwright or Puppeteer servers. Binary responses are attached as n8n binary data automatically.
 - **Dynamic resource dropdowns**: Pick existing Scheduled Monitors, Websets, Automations, and Client Apps directly from live dropdown menus inside n8n.
@@ -14,7 +14,7 @@ Most n8n workflows that pull external data require separate credentials, fragile
 
 ## Key Features
 
-- **ApiClay API Credentials (`apiClayApi`)**: Stores your `apiclay_*` buyer API key, optional Gateway Base URL (`https://api.apiclay.com`), and optional own-proxy host, username, and password. Connection testing runs a free `POST /v1/mcp` `ping` check.
+- **ApiClay API Credentials (`apiClayApi`)**: Stores your `apiclay_*` buyer API key, optional Gateway Base URL (`https://api.apiclay.com`), and optional own-proxy host, username, and password. Connection testing runs a free `GET /v1/account/status` check.
 - **ApiClay Action and AI Agent Node (`ApiClay`)**:
   - **Catalog and Calling (`searchApis`, `describeApi`, `callRoute`)**: Searches and describes APIs for free, calls any route with key-value query parameters and headers, supports `screenshot`/`screenshot_full`/`pdf` binary file attachments, background async runs, and optional own-proxy routing from your credential.
   - **URL Extraction (`extractUrl`, `extractUrlMcp`)**: Extracts a single URL or batches up to 20 URLs (parsing NDJSON results) with metered proxy pools or your credential's own proxy. Supports `markdown`, `page_json`, `json`, `semantic_tree`, `text`, `links`, and `xhr_json`.

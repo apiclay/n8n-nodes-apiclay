@@ -194,7 +194,7 @@ export class ApiClay implements INodeType {
           {
             name: 'Get Account Status',
             value: 'getAccountStatus',
-            description: 'Fetches live credit balance, 30-day totals, and daily spend for up to 7 days. Free.',
+            description: 'Fetches live credit balance, daily spend, and totals for up to 7 days. Free.',
             action: 'Get account credit status',
           },
           {
@@ -720,7 +720,8 @@ export class ApiClay implements INodeType {
         displayName: 'Allowed Routes (JSON Array)',
         name: 'routesJson',
         type: 'json',
-        default: '[{"vendor":"acme-data","method":"GET","path":"search"}]',
+        default: '',
+        placeholder: '[{"vendor":"acme-data","method":"GET","path":"search"}]',
         description: 'JSON array of {"vendor","method","path"} route objects to allow or add.',
         displayOptions: { show: { operation: ['createClientApp', 'addClientApp'] } },
       },
@@ -813,13 +814,125 @@ export class ApiClay implements INodeType {
         displayOptions: { show: { operation: ['updateMonitor'] } },
       },
       {
+        displayName: 'Monitor Name',
+        name: 'monitorName',
+        type: 'string',
+        default: '',
+        placeholder: 'Pricing Watcher',
+        description: 'Required, unless you fill in the JSON box below.',
+        displayOptions: { show: { operation: ['createMonitor'] } },
+      },
+      {
+        displayName: 'Vendor Username',
+        name: 'monitorVendor',
+        type: 'string',
+        default: '',
+        placeholder: 'acme-data',
+        description: 'The API to watch, as shown by Search APIs. Required, unless you fill in the JSON box below.',
+        displayOptions: { show: { operation: ['createMonitor'] } },
+      },
+      {
+        displayName: 'Route Path',
+        name: 'monitorPath',
+        type: 'string',
+        default: '',
+        placeholder: 'pricing',
+        description: 'The part after /v1/api/vendor/. Describe API shows the paths. Required, unless you fill in the JSON box below.',
+        displayOptions: { show: { operation: ['createMonitor'] } },
+      },
+      {
+        displayName: 'Webhook URL',
+        name: 'monitorWebhookUrl',
+        type: 'string',
+        default: '',
+        placeholder: 'https://example.com/hook',
+        description: 'ApiClay sends a signed message here when something changes. A signing secret is made for you; to check signatures, set your own secret in the ApiClay dashboard. Required, unless you fill in the JSON box below.',
+        displayOptions: { show: { operation: ['createMonitor'] } },
+      },
+      {
+        displayName: 'Check Interval (Seconds)',
+        name: 'monitorIntervalSeconds',
+        type: 'number',
+        default: 3600,
+        description: 'How often to check, from 300 to 604800 seconds.',
+        displayOptions: { show: { operation: ['createMonitor'] } },
+      },
+      {
+        displayName: 'HTTP Method',
+        name: 'monitorMethod',
+        type: 'options',
+        options: [
+          { name: 'GET', value: 'GET' },
+          { name: 'POST', value: 'POST' },
+        ],
+        default: 'GET',
+        displayOptions: { show: { operation: ['createMonitor'] } },
+      },
+      {
+        displayName: 'Query Parameters',
+        name: 'monitorQueryUi',
+        type: 'fixedCollection',
+        typeOptions: { multipleValues: true },
+        placeholder: 'Add Query Parameter',
+        default: {},
+        displayOptions: { show: { operation: ['createMonitor'] } },
+        options: [
+          {
+            name: 'parameter',
+            displayName: 'Parameter',
+            values: [
+              { displayName: 'Name', name: 'name', type: 'string', default: '' },
+              { displayName: 'Value', name: 'value', type: 'string', default: '' },
+            ],
+          },
+        ],
+      },
+      {
+        displayName: 'Request Body (JSON)',
+        name: 'monitorBodyJson',
+        type: 'json',
+        default: '',
+        description: 'Sent with each check, for example {"currency":"usd"}.',
+        displayOptions: { show: { operation: ['createMonitor'], monitorMethod: ['POST'] } },
+      },
+      {
+        displayName: 'Diff Mode',
+        name: 'monitorDiffMode',
+        type: 'options',
+        options: [
+          { name: 'Any Change in the Answer', value: 'sha256' },
+          { name: 'Only Chosen Fields', value: 'jsonpath' },
+        ],
+        default: 'sha256',
+        description: 'What counts as a change.',
+        displayOptions: { show: { operation: ['createMonitor'] } },
+      },
+      {
+        displayName: 'JSONPath Expressions',
+        name: 'monitorDiffPaths',
+        type: 'string',
+        typeOptions: { rows: 3 },
+        default: '',
+        placeholder: 'data.items[0].price\ndata.status',
+        description: 'The fields to watch, one per line.',
+        displayOptions: { show: { operation: ['createMonitor'], monitorDiffMode: ['jsonpath'] } },
+      },
+      {
+        displayName: 'Start Active',
+        name: 'monitorStartActive',
+        type: 'boolean',
+        default: true,
+        description: 'Whether the monitor starts checking right away.',
+        displayOptions: { show: { operation: ['createMonitor'] } },
+      },
+      {
         displayName: 'Monitor Configuration (JSON)',
         name: 'monitorPayloadJson',
         type: 'json',
-        required: true,
-        default:
+        default: '',
+        placeholder:
           '{"name":"Pricing Watcher","target":{"vendor":"acme-data","path":"pricing","method":"GET"},"schedule":{"interval_seconds":3600},"diff":{"mode":"sha256"},"webhook":{"url":"YOUR_WEBHOOK_ADDRESS"},"active":true}',
-        description: 'Monitor settings JSON. If webhook.url is set without webhook.secret, a strong 32-byte signing secret is generated automatically (you can set your own in the ApiClay dashboard).',
+        description: 'Advanced. If you fill in this box, only this box is used and the separate fields above are ignored. Monitor settings JSON. If webhook.url is set without webhook.secret, a strong 32-byte signing secret is generated automatically (you can set your own in the ApiClay dashboard).',
         displayOptions: { show: { operation: ['createMonitor'] } },
       },
       {
@@ -848,13 +961,86 @@ export class ApiClay implements INodeType {
         },
       },
       {
+        displayName: 'Webset Name',
+        name: 'websetName',
+        type: 'string',
+        default: '',
+        placeholder: 'Lead Enrichment',
+        description: 'Required, unless you fill in the JSON box below.',
+        displayOptions: { show: { operation: ['createWebset'] } },
+      },
+      {
+        displayName: 'Kind',
+        name: 'websetKind',
+        type: 'options',
+        options: [
+          { name: 'Call an API for Each Row', value: 'route' },
+          { name: 'Read a Web Page for Each Row', value: 'extract' },
+        ],
+        default: 'route',
+        displayOptions: { show: { operation: ['createWebset'] } },
+      },
+      {
+        displayName: 'Rows (JSON Array)',
+        name: 'websetRowsJson',
+        type: 'json',
+        default: '',
+        placeholder: '[{"station":"KJFK"},{"station":"KLAX"}]',
+        description: 'Up to 10,000 rows with the same columns, for example [{"station":"KJFK"},{"station":"KLAX"}]. To read web pages, each row needs the column "url". Required, unless you fill in the JSON box below.',
+        displayOptions: { show: { operation: ['createWebset'] } },
+      },
+      {
+        displayName: 'Route Target (JSON)',
+        name: 'websetTargetJson',
+        type: 'json',
+        default: '',
+        placeholder: '{"vendor":"apiweathergov","path":"get_station","method":"GET"}',
+        description: 'The API to call for each row, for example {"vendor":"apiweathergov","path":"get_station","method":"GET"}.',
+        displayOptions: { show: { operation: ['createWebset'], websetKind: ['route'] } },
+      },
+      {
+        displayName: 'Column Mapping (JSON Array)',
+        name: 'websetMappingJson',
+        type: 'json',
+        default: '',
+        placeholder: '[{"column":"station","target":"query","name":"stationId"}]',
+        description: 'Which column fills which input of the API, for example [{"column":"station","target":"query","name":"stationId"}]. The target is query, body, header or path.',
+        displayOptions: { show: { operation: ['createWebset'], websetKind: ['route'] } },
+      },
+      {
+        displayName: 'Extract Options (JSON)',
+        name: 'websetExtractJson',
+        type: 'json',
+        default: '',
+        placeholder: '{"output_mode":"markdown","render_mode":"auto","proxy":{"visibility":"apiclay","type":"residential","country":"US"}}',
+        description: 'How each page is read, for example {"output_mode":"markdown","render_mode":"auto","proxy":{"visibility":"apiclay","type":"residential","country":"US"}}. The output_mode is markdown, text, json, links, semantic_tree or xhr_json.',
+        displayOptions: { show: { operation: ['createWebset'], websetKind: ['extract'] } },
+      },
+      {
+        displayName: 'Concurrency',
+        name: 'websetConcurrency',
+        type: 'number',
+        default: 8,
+        description: 'How many rows run at the same time, from 1 to 50.',
+        displayOptions: { show: { operation: ['createWebset'] } },
+      },
+      {
+        displayName: 'Max Cost (Credits)',
+        name: 'websetCreateMaxCost',
+        type: 'string',
+        default: '',
+        placeholder: '2.0',
+        description: 'The most credits this job may use. Leave empty for no limit.',
+        displayOptions: { show: { operation: ['createWebset'] } },
+      },
+      {
         displayName: 'Webset Configuration (JSON)',
         name: 'websetPayloadJson',
         type: 'json',
-        required: true,
-        default:
+        default: '',
+        placeholder:
           '{"name":"Lead Enrichment","kind":"route","rows":[{"domain":"example.com"}],"target":{"vendor":"acme-data","path":"enrich","method":"GET"},"mapping":[{"column":"domain","target":"query","name":"domain"}],"concurrency":8,"max_cost_credits":2.0}',
-        description: 'Up to 10,000 rows. For kind "route", mapping targets are query, body, header, or path. For kind "extract", each row needs "url" and extract options look like {"output_mode":"markdown","render_mode":"auto","proxy":{"visibility":"apiclay","type":"residential","country":"US"}} (output_mode: markdown, text, json, links, semantic_tree, xhr_json). Finished jobs have status "done" and nested counts.total.',
+        description: 'Advanced. If you fill in this box, only this box is used and the separate fields above are ignored. Up to 10,000 rows. For kind "route", mapping targets are query, body, header, or path. For kind "extract", each row needs "url" and extract options look like {"output_mode":"markdown","render_mode":"auto","proxy":{"visibility":"apiclay","type":"residential","country":"US"}} (output_mode: markdown, text, json, links, semantic_tree, xhr_json). Finished jobs have status "done" and nested counts.total.',
         displayOptions: { show: { operation: ['createWebset'] } },
       },
       {
@@ -1149,15 +1335,8 @@ export class ApiClay implements INodeType {
         const credentials = await this.getCredentials('apiClayApi');
         const apiKey = String(credentials.apiKey || '');
         const baseUrl = String(credentials.baseUrl || core.DEFAULT_BASE_URL);
-        const req = core.buildMcpRequest({
-          baseUrl,
-          apiKey,
-          toolName: 'apiclay_describe_api',
-          argumentsObj: { vendor },
-          id: 1,
-        });
-        const res = await core.executeApiClayRequest(req);
-        const data = core.unwrapMcpResult(res.data) as Record<string, unknown>;
+        const res = await core.executeApiClayRequest(core.buildCatalogDescribeRequest({ baseUrl, apiKey, vendor }));
+        const data = res.data as Record<string, unknown>;
         const routes = Array.isArray(data && data.routes) ? (data.routes as Array<Record<string, unknown>>) : [];
         return routes.map((r) => {
           const rawPath = String(r.path || '').replace(/^\/+/, '');
@@ -1183,32 +1362,26 @@ export class ApiClay implements INodeType {
         let output: IDataObject;
 
         if (operation === 'searchApis') {
-          const req = core.buildMcpRequest({
-            baseUrl,
-            apiKey,
-            toolName: 'apiclay_search_apis',
-            argumentsObj: {
+          const res = await core.executeApiClayRequest(
+            core.buildCatalogSearchRequest({
+              baseUrl,
+              apiKey,
               query: this.getNodeParameter('query', i, '') as string,
               category: this.getNodeParameter('category', i, '') as string,
-              datasource_type: this.getNodeParameter('datasourceType', i, '') as string,
+              datasourceType: this.getNodeParameter('datasourceType', i, '') as string,
               limit: this.getNodeParameter('limit', i, 20) as number,
-            },
-            id: i + 1,
-          });
-          const res = await core.executeApiClayRequest(req);
-          output = core.unwrapMcpResult(res.data) as IDataObject;
+            }),
+          );
+          output = res.data as IDataObject;
         } else if (operation === 'describeApi') {
-          const req = core.buildMcpRequest({
-            baseUrl,
-            apiKey,
-            toolName: 'apiclay_describe_api',
-            argumentsObj: {
+          const res = await core.executeApiClayRequest(
+            core.buildCatalogDescribeRequest({
+              baseUrl,
+              apiKey,
               vendor: this.getNodeParameter('vendor', i) as string,
-            },
-            id: i + 1,
-          });
-          const res = await core.executeApiClayRequest(req);
-          output = core.unwrapMcpResult(res.data) as IDataObject;
+            }),
+          );
+          output = res.data as IDataObject;
         } else if (operation === 'callRoute') {
           const method = this.getNodeParameter('method', i, 'GET') as string;
           const callOptions = this.getNodeParameter('callOptions', i, {}) as IDataObject;
@@ -1455,7 +1628,19 @@ export class ApiClay implements INodeType {
             core.buildMonitorCreateRequest({
               baseUrl,
               apiKey,
-              monitor: this.getNodeParameter('monitorPayloadJson', i),
+              monitor: core.monitorPayloadFromFields(this.getNodeParameter('monitorPayloadJson', i, ''), {
+                name: this.getNodeParameter('monitorName', i, ''),
+                vendor: this.getNodeParameter('monitorVendor', i, ''),
+                path: this.getNodeParameter('monitorPath', i, ''),
+                webhookUrl: this.getNodeParameter('monitorWebhookUrl', i, ''),
+                intervalSeconds: this.getNodeParameter('monitorIntervalSeconds', i, 3600),
+                method: this.getNodeParameter('monitorMethod', i, 'GET'),
+                query: this.getNodeParameter('monitorQueryUi', i, {}),
+                body: this.getNodeParameter('monitorBodyJson', i, ''),
+                diffMode: this.getNodeParameter('monitorDiffMode', i, 'sha256'),
+                diffPaths: this.getNodeParameter('monitorDiffPaths', i, ''),
+                active: this.getNodeParameter('monitorStartActive', i, true),
+              }),
             }),
           );
           output = core.withIsoDates(res.data) as IDataObject;
@@ -1520,7 +1705,16 @@ export class ApiClay implements INodeType {
             core.buildWebsetCreateRequest({
               baseUrl,
               apiKey,
-              webset: this.getNodeParameter('websetPayloadJson', i),
+              webset: core.websetPayloadFromFields(this.getNodeParameter('websetPayloadJson', i, ''), {
+                name: this.getNodeParameter('websetName', i, ''),
+                kind: this.getNodeParameter('websetKind', i, 'route'),
+                rows: this.getNodeParameter('websetRowsJson', i, ''),
+                target: this.getNodeParameter('websetTargetJson', i, ''),
+                mapping: this.getNodeParameter('websetMappingJson', i, ''),
+                extract: this.getNodeParameter('websetExtractJson', i, ''),
+                concurrency: this.getNodeParameter('websetConcurrency', i, 8),
+                maxCostCredits: this.getNodeParameter('websetCreateMaxCost', i, ''),
+              }),
             }),
           );
           output = core.withIsoDates(res.data) as IDataObject;

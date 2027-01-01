@@ -87,7 +87,16 @@ test('TypeScript node sources declare usableAsTool, all ApiClay REST and MCP ope
   assert.match(triggerNode, /verifyMonitorWebhook/);
   assert.match(triggerNode, /status\(401\)/);
   assert.match(creds, /Authorization:\s*'=Bearer \{\{\$credentials\.apiKey\}\}'/);
-  assert.match(creds, /url:\s*'\/v1\/mcp'/);
+  assert.match(creds, /url:\s*'\/v1\/account\/status',\s*method:\s*'GET'/);
+  assert.doesNotMatch(creds, /v1\/mcp/);
+  // Search and describe use REST; the sample route is only a placeholder.
+  assert.doesNotMatch(mainNode, /toolName:\s*'apiclay_(?:search_apis|describe_api)'/);
+  assert.equal((mainNode.match(/buildCatalogDescribeRequest\(/g) || []).length, 2);
+  assert.match(mainNode, /buildCatalogSearchRequest\(/);
+  for (const name of ['routesJson', 'monitorPayloadJson', 'websetPayloadJson']) {
+    assert.match(mainNode, new RegExp(`name: '${name}',\\s*type: 'json',\\s*default: '',\\s*placeholder:`), name);
+  }
+  assert.doesNotMatch(mainNode, /default:\s*'[^']*acme-data/);
 });
 
 test('buildMcpRequest builds exact apiclay_search_apis, apiclay_describe_api & apiclay_call_api envelopes', () => {
@@ -1044,4 +1053,202 @@ test('Round-2 red-team fixes: /v1/api/apiclay/ error classification, POLICY_LIMI
       })),
     (err) => err.code === 'CALLED_API_RATE_LIMIT' && err.upstream === true && /not from your ApiClay account/.test(err.message),
   );
+
+  // 5. /v1/api/apiclay/extract target webpage 401/402/403/429 (SOURCE_UNAVAILABLE) attributes to upstream, not ApiClay
+  for (const upstreamStatus of [401, 402, 403, 429]) {
+    await assert.rejects(
+      () =>
+        core.executeApiClayRequest(extReq, async () => ({
+          ok: false,
+          status: upstreamStatus,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          text: async () =>
+            JSON.stringify({
+              error: 'SOURCE_UNAVAILABLE',
+              code: 'SOURCE_UNAVAILABLE',
+              message: `Upstream answered HTTP ${upstreamStatus}`,
+            }),
+        })),
+      (err) => {
+        assert.equal(err.status, upstreamStatus);
+        assert.equal(err.code, upstreamStatus === 429 ? 'CALLED_API_RATE_LIMIT' : 'CALLED_API_ERROR');
+        assert.equal(err.upstream, true);
+        assert.match(err.message, new RegExp(`Upstream answered HTTP ${upstreamStatus}`));
+        assert.match(err.message, /This comes from that API, not from your ApiClay account/);
+        assert.doesNotMatch(err.message, /ApiClay authentication failed|Insufficient ApiClay credits|ApiClay refused|ApiClay rate/);
+        return true;
+      },
+    );
+  }
+
+  // 6. /v1/api/apiclay/extract genuine ApiClay 401/402/403/429 refusals still attribute to ApiClay
+  for (const [status, ownCode, message] of [
+    [401, 'AUTH_FAILED', 'Invalid API key'],
+    [402, 'INSUFFICIENT_BALANCE', 'Not enough credits'],
+    [403, 'DOMAIN_NOT_ALLOWED', 'Domain blocked by policy'],
+    [429, 'POLICY_LIMIT_EXCEEDED', 'Extract burst limit reached'],
+  ]) {
+    await assert.rejects(
+      () =>
+        core.executeApiClayRequest(extReq, async () => ({
+          ok: false,
+          status,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          text: async () => JSON.stringify({ error: ownCode, code: ownCode, message }),
+        })),
+      (err) => {
+        assert.equal(err.status, status);
+        assert.equal(err.code, ownCode);
+        assert.equal(err.upstream, false);
+        assert.doesNotMatch(err.message, /not from your ApiClay account/);
+        return true;
+      },
+    );
+  }
+
+  // 7. /v1/api/apiclay/runs/run_123 non-canonical 401/402/429 still attribute to ApiClay
+  for (const [status, expectedCode] of [
+    [401, 'AUTH_FAILED'],
+    [402, 'INSUFFICIENT_BALANCE'],
+    [429, 'RATE_LIMIT_REACHED'],
+  ]) {
+    await assert.rejects(
+      () =>
+        core.executeApiClayRequest(runReq, async () => ({
+          ok: false,
+          status,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          text: async () => JSON.stringify({ error: 'PlatformError', message: 'Platform failure' }),
+        })),
+      (err) => {
+        assert.equal(err.status, status);
+        assert.equal(err.code, expectedCode);
+        assert.equal(err.upstream, false);
+        assert.doesNotMatch(err.message, /not from your ApiClay account/);
+        return true;
+      },
+    );
+  }
+
+  // Query string containing /v1/api/apiclay/runs/ must not spoof third-party attribution
+  const spoofReq = core.buildGatewayRequest({
+    apiKey,
+    vendor: 'acme',
+    path: 'items',
+    method: 'GET',
+    query: { next: '/v1/api/apiclay/runs/run_123' },
+  });
+  await assert.rejects(
+    () =>
+      core.executeApiClayRequest(spoofReq, async () => ({
+        ok: false,
+        status: 429,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        text: async () => JSON.stringify({ error: 'TooManyRequests', message: 'Vendor slow down' }),
+      })),
+    (err) => err.code === 'CALLED_API_RATE_LIMIT' && err.upstream === true && /not from your ApiClay account/.test(err.message),
+  );
+
+  // 8. Non-429 405 and 413 POLICY_LIMIT_EXCEEDED must not be misclassified as 429 rate limits
+  for (const [status, reason] of [
+    [405, 'Only GET is supported for this data source'],
+    [413, 'Request payload exceeds 2 MB limit'],
+  ]) {
+    await assert.rejects(
+      () =>
+        core.executeApiClayRequest(gwReq, async () => ({
+          ok: false,
+          status,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          text: async () =>
+            JSON.stringify({
+              error: 'POLICY_LIMIT_EXCEEDED',
+              code: 'POLICY_LIMIT_EXCEEDED',
+              message: reason,
+            }),
+        })),
+      (err) => {
+        assert.equal(err.status, status);
+        assert.equal(err.code, 'POLICY_LIMIT_EXCEEDED');
+        assert.equal(err.upstream, false);
+        assert.match(err.message, new RegExp(`HTTP ${status} \\(POLICY_LIMIT_EXCEEDED\\): ${reason}`));
+        assert.doesNotMatch(err.message, /rate|Retry shortly|429/i);
+        return true;
+      },
+    );
+  }
+  await assert.rejects(
+    () =>
+      core.executeApiClayRequest(gwReq, async () => ({
+        ok: false,
+        status: 403,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        text: async () =>
+          JSON.stringify({
+            error: 'POLICY_LIMIT_EXCEEDED',
+            code: 'POLICY_LIMIT_EXCEEDED',
+            message: 'Policy denied call',
+          }),
+      })),
+    (err) => {
+      assert.equal(err.status, 403);
+      assert.equal(err.code, 'POLICY_LIMIT_EXCEEDED');
+      assert.equal(err.upstream, false);
+      assert.match(err.message, /ApiClay refused request \(HTTP 403, POLICY_LIMIT_EXCEEDED\): Policy denied call/);
+      assert.doesNotMatch(err.message, /rate|429/i);
+      return true;
+    },
+  );
+});
+
+test('Search and describe build the documented REST calls', () => {
+  const search = core.buildCatalogSearchRequest({
+    apiKey: 'apiclay_test_key', query: ' weather ', category: '', datasourceType: 'custom_http_api', limit: 10,
+  });
+  assert.equal(search.method, 'GET');
+  const url = new URL(search.url);
+  assert.equal(url.pathname, '/v1/catalog/search');
+  assert.deepEqual(Object.fromEntries(url.searchParams), { q: 'weather', datasource_type: 'custom_http_api', limit: '10' });
+  const describe = core.buildCatalogDescribeRequest({ apiKey: 'apiclay_test_key', vendor: 'acme-api' });
+  assert.equal(describe.method, 'GET');
+  assert.equal(describe.url, 'https://api.apiclay.com/v1/catalog/acme-api');
+});
+
+test('Monitor and webset separate fields build the request, and a filled JSON box is used alone', () => {
+  const fields = {
+    name: ' Prices ', vendor: 'acme-data', path: '/pricing', webhookUrl: 'https://example.com/hook', intervalSeconds: 600,
+    method: 'POST', query: { parameter: [{ name: 'page', value: '1' }] }, body: '{"currency":"usd"}',
+    diffMode: 'jsonpath', diffPaths: 'data.items[0].price\ndata.status', active: false,
+  };
+  const req = core.buildMonitorCreateRequest({ apiKey: 'apiclay_test_key', monitor: core.monitorPayloadFromFields('', fields) });
+  const body = JSON.parse(req.body);
+  assert.match(body.webhook.secret, /^[0-9a-f]{64}$/);
+  delete body.webhook.secret;
+  assert.deepEqual(body, {
+    name: 'Prices',
+    target: { vendor: 'acme-data', path: 'pricing', method: 'POST', query: { page: '1' }, body: { currency: 'usd' } },
+    schedule: { interval_seconds: 600 },
+    diff: { mode: 'jsonpath', paths: ['data.items[0].price', 'data.status'] },
+    webhook: { url: 'https://example.com/hook' },
+    active: false,
+  });
+  const old = { name: 'Old', target: { vendor: 'x', path: 'y', method: 'GET' } };
+  assert.deepEqual(core.monitorPayloadFromFields(JSON.stringify(old), fields), old);
+  assert.deepEqual(core.monitorPayloadFromFields(old), old);
+  assert.equal(core.monitorPayloadFromFields('{}', fields).name, 'Prices');
+  assert.throws(() => core.monitorPayloadFromFields('', { ...fields, webhookUrl: '' }), /Webhook URL/);
+
+  const webset = { name: 'Stations', kind: 'route', rows: '[{"station":"KJFK"}]', target: '{"vendor":"apiweathergov","path":"get_station","method":"GET"}', mapping: '[{"column":"station","target":"query","name":"stationId"}]', extract: '{"output_mode":"text"}', concurrency: 4, maxCostCredits: '2.5' };
+  assert.deepEqual(core.websetPayloadFromFields('', webset), {
+    name: 'Stations', kind: 'route', rows: [{ station: 'KJFK' }],
+    target: { vendor: 'apiweathergov', path: 'get_station', method: 'GET' },
+    mapping: [{ column: 'station', target: 'query', name: 'stationId' }],
+    concurrency: 4, max_cost_credits: 2.5,
+  });
+  const pages = core.websetPayloadFromFields('', { ...webset, kind: 'extract', maxCostCredits: '' });
+  assert.deepEqual(pages.extract, { output_mode: 'text' });
+  assert.equal(pages.target, undefined);
+  assert.equal(pages.max_cost_credits, undefined);
+  assert.deepEqual(core.websetPayloadFromFields('{"name":"Old","rows":[{"a":1}]}', webset), { name: 'Old', rows: [{ a: 1 }] });
+  assert.throws(() => core.websetPayloadFromFields('', { ...webset, rows: '[]' }), /Rows/);
 });

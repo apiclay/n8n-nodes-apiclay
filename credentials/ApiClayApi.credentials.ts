@@ -71,17 +71,13 @@ export class ApiClayApi implements ICredentialType {
   test: ICredentialTestRequest = {
     request: {
       baseURL: '={{$credentials.baseUrl}}',
-      url: '/v1/mcp',
-      method: 'POST',
+      url: '/v1/account/status',
+      method: 'GET',
       headers: {
-        'Content-Type': 'application/json',
         Accept: 'application/json',
-        'MCP-Protocol-Version': '2025-06-18',
       },
-      body: {
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'ping',
+      qs: {
+        days: 1,
       },
     },
   };

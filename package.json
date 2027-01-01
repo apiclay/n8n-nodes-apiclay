@@ -1,7 +1,7 @@
 {
   "name": "n8n-nodes-apiclay",
   "version": "1.2.0",
-  "description": "Official n8n community node and AI Agent tool by ApiClay Team: search, describe, and call 1,500+ REST APIs, extract live JavaScript webpages, run bulk Websets, manage Monitors, Client Apps, Automations, and API listings, and trigger on auto-managed HMAC-verified webhooks.",
+  "description": "Official n8n community node and AI Agent tool by ApiClay Team: search, describe, and call REST APIs, extract live JavaScript webpages, run bulk Websets, manage Monitors, Client Apps, Automations, and API listings, and trigger on auto-managed HMAC-verified webhooks.",
   "keywords": [
     "n8n-community-node-package",
     "n8n",
